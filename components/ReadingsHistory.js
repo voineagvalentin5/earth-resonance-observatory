@@ -525,7 +525,7 @@ export default function ReadingsHistory() {
       </div>
       <p className="spec-badge hist-badge">
         <b>{fromLabel || 'History'}</b>
-        {data?.archive && data.archiveUpdatedAt ? <> · archive updated {formatUtc(data.archiveUpdatedAt, { seconds: false })}</> : <> · NOAA live windows only; a scheduled snapshot will keep earlier days once the public site is running</>}
+        {data?.archive && data.archiveUpdatedAt ? <> · archive updated {formatUtc(data.archiveUpdatedAt, { seconds: false })}</> : <> · NOAA live windows only</>}
         {' '}· official 3-hour Kp, propagated solar wind (~7 d), GOES 7-day X-ray / protons / electrons · 1-min estimated Kp covers about 6 hours in the live feed (white line) · drag or scroll to move, wheel or pinch to zoom · gaps are gaps, no back-fill · Source: NOAA SWPC
       </p>
     </HudPanel>

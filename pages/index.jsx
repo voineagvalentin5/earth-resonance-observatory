@@ -30,9 +30,25 @@ export default function Home() {
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content="Earth Resonance Observatory" />
         <meta name="twitter:image" content="https://ero.codex-hive.com/og-image.jpg" />
+        <meta name="twitter:description" content="Earth Resonance Observatory by Codex Hive Labs: live NOAA space-weather data and the SOS-70 Tomsk Schumann spectrogram. Schumann values are reference only." />
+        <link rel="canonical" href="https://ero.codex-hive.com/" />
       </Head>
       <main className="observatory-shell">
         <Header />
+        {/* Crawlable introduction for search engines and no-JS readers; visually hidden so the dashboard layout is unchanged. */}
+        <section
+          className="ero-crawl"
+          aria-label="About the Earth Resonance Observatory"
+          style={{ position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clip: 'rect(0 0 0 0)', clipPath: 'inset(50%)', whiteSpace: 'nowrap', border: 0 }}
+        >
+          <h2>Earth Resonance Observatory</h2>
+          <p>The Earth Resonance Observatory by Codex Hive Labs is a live NOAA space-weather monitor with the SOS-70 Tomsk Schumann spectrogram. It shows official 3-hour Kp, solar wind, and GOES X-ray, proton and electron flux, polled every 60 seconds. Schumann values are textbook reference values, not live.</p>
+        </section>
+        <noscript>
+          <p style={{ margin: '12px 16px', padding: '12px 14px', border: '1px solid #F2A900', borderRadius: 10, color: '#fff' }}>
+            The Earth Resonance Observatory by Codex Hive Labs is a live NOAA space-weather monitor with the SOS-70 Tomsk Schumann spectrogram. It shows official 3-hour Kp, solar wind, and GOES flux; Schumann values are reference only. Live readings need JavaScript.
+          </p>
+        </noscript>
         <div className="observatory-grid">
           <PlanetStatusSidebar />
           <EarthResonanceView />
