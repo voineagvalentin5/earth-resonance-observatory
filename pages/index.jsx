@@ -80,7 +80,7 @@ export default function Home() {
           <b className="src-off">Schumann: SOS-70 Tomsk spectrogram (image only)</b>
           <b className="src-off">Lightning: no live feed</b>
           <b className="src-off">Globe: NASA imagery · ETOPO 2022 relief (observed)</b>
-          <b className="src-live">USGS earthquakes · CelesTrak satellites · GOES GeoColor · RainViewer radar · OVATION oval · NASA EONET (live when reachable)</b>
+          <b className="src-live">USGS earthquakes · CelesTrak satellites · GOES GeoColor · RainViewer radar · OVATION oval · NASA EONET · adsb.lol flights · Launch Library (live when reachable)</b>
           <em>Poll: 60 s</em>
           <em>Last data {formatUtc(dataTime, { seconds: false }).replace(/ \d{4} /, ' ')} · {formatDetroit(dataTime, { seconds: false }).replace(/, \d{4},/, ',')}</em>
           <em className={`feed-pill ${status}`}>{status === 'live' ? 'Feeds OK' : status === 'stale' ? 'Stale' : status === 'loading' ? 'Loading' : 'Error'}{error ? ` — ${error}` : ''}{payload?.feedStatus ? ` (${payload.feedStatus.ok}/${payload.feedStatus.total})` : ''}</em>

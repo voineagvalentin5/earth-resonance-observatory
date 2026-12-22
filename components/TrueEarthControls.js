@@ -4,15 +4,26 @@ import { LAYER_CATALOG } from '../lib/true-earth/catalog';
 import { SAT_GROUPS } from '../lib/true-earth/feeds';
 import { formatElev } from '../lib/true-earth/pick';
 import { formatUtc, formatDetroit } from '../lib/time';
+import { formatAltBaro, aircraftCallsign, launchSourceLabel } from '../lib/true-earth/phase3-feeds';
+import { DEFAULT_OBSERVER } from '../lib/true-earth/passes';
 
 function Badge({ mode, unavailable }) {
   const label = unavailable ? 'Unavailable' : (mode || 'observed');
   return <span className={`te-badge te-badge--${unavailable ? 'unavailable' : mode}`}>{label}</span>;
 }
 
-function InspectBody({ inspect }) {
+function InspectBody({
+  inspect,
+  riding,
+  onRideToggle,
+  observer,
+  pass,
+  onUseMyLocation,
+  locating,
+}) {
   if (!inspect) return null;
   if (inspect.kind === 'satellite') {
+    const fp = inspect.footprint;
     return (
       <>
         <b>{inspect.name}</b>
@@ -23,8 +34,80 @@ function InspectBody({ inspect }) {
           <div><dt>Altitude</dt><dd>{Number.isFinite(inspect.altKm) ? `${inspect.altKm.toFixed(1)} km` : '—'}</dd></div>
           <div><dt>Velocity</dt><dd>{Number.isFinite(inspect.speedKmS) ? `${inspect.speedKmS.toFixed(2)} km/s` : '—'}</dd></div>
           <div><dt>Subpoint</dt><dd>{inspect.lat?.toFixed(2)}°, {inspect.lon?.toFixed(2)}°</dd></div>
+          {fp ? <div><dt>Horizon swath</dt><dd>{fp.radiusKm.toFixed(0)} km</dd></div> : null}
         </dl>
+        <div className="te-inspect__actions">
+          <button type="button" className="te-btn" onClick={onRideToggle}>
+            {riding ? 'Exit Ride' : 'Orbital View (Ride)'}
+          </button>
+        </div>
+        <section className="te-pass">
+          <b>Next overhead pass</b>
+          <p>
+            Observer: {observer?.name || DEFAULT_OBSERVER.name}
+            {' '}
+            {Number(observer?.lat ?? DEFAULT_OBSERVER.lat).toFixed(2)}°, {Number(observer?.lon ?? DEFAULT_OBSERVER.lon).toFixed(2)}°
+          </p>
+          <button type="button" className="te-btn te-btn--ghost" onClick={onUseMyLocation} disabled={locating}>
+            {locating ? 'Locating…' : 'Use my location'}
+          </button>
+          {pass?.found ? (
+            <dl>
+              <div><dt>Rise UTC</dt><dd>{formatUtc(pass.rise, { seconds: false })}</dd></div>
+              <div><dt>Rise Detroit</dt><dd>{formatDetroit(pass.rise, { seconds: false })}</dd></div>
+              <div><dt>Peak</dt><dd>{pass.peakElevationDeg.toFixed(1)}° · {formatUtc(pass.peak, { seconds: false })}</dd></div>
+              <div><dt>Peak Detroit</dt><dd>{formatDetroit(pass.peak, { seconds: false })}</dd></div>
+              <div><dt>Set UTC</dt><dd>{formatUtc(pass.set, { seconds: false })}</dd></div>
+              <div><dt>Set Detroit</dt><dd>{formatDetroit(pass.set, { seconds: false })}</dd></div>
+            </dl>
+          ) : (
+            <p>{pass?.message || 'Computing pass with satellite.js SGP4…'}</p>
+          )}
+          <small>SGP4 over the next 24 h · passes above 10° elevation. Geometric horizon swath uses live altitude.</small>
+        </section>
         <small>{inspect.source}{inspect.fetchedAt ? ` · elements ${inspect.fetchedAt}` : ''}</small>
+      </>
+    );
+  }
+  if (inspect.kind === 'flight' && inspect.aircraft) {
+    const ac = inspect.aircraft;
+    return (
+      <>
+        <b>{aircraftCallsign(ac)}</b>
+        <Badge mode="live" />
+        <dl>
+          <div><dt>Type</dt><dd>{ac.t || ac.desc || '—'}</dd></div>
+          <div><dt>Registration</dt><dd>{ac.r || '—'}</dd></div>
+          <div><dt>Hex</dt><dd>{ac.hex || '—'}</dd></div>
+          <div><dt>Altitude</dt><dd>{formatAltBaro(ac.alt_baro)}</dd></div>
+          <div><dt>Speed</dt><dd>{ac.gs != null ? `${Number(ac.gs).toFixed(0)} kt` : '—'}</dd></div>
+          <div><dt>Heading</dt><dd>{ac.track != null ? `${Number(ac.track).toFixed(0)}°` : '—'}</dd></div>
+          <div><dt>Squawk</dt><dd>{ac.squawk || '—'}</dd></div>
+        </dl>
+        <small>Live · adsb.lol{inspect.military ? ' · military' : ' · regional'}{inspect.fetchedAt ? ` · ${inspect.fetchedAt}` : ''}</small>
+      </>
+    );
+  }
+  if (inspect.kind === 'launch' && inspect.launch) {
+    const ln = inspect.launch;
+    const net = ln.net ? new Date(ln.net) : null;
+    return (
+      <>
+        <b>{ln.name}</b>
+        <Badge mode="live" />
+        <dl>
+          <div><dt>Rocket</dt><dd>{ln.rocket || '—'}</dd></div>
+          <div><dt>Provider</dt><dd>{ln.provider || '—'}</dd></div>
+          <div><dt>Pad</dt><dd>{ln.padName || '—'}</dd></div>
+          <div><dt>Location</dt><dd>{ln.locationName || '—'}</dd></div>
+          <div><dt>NET UTC</dt><dd>{net ? formatUtc(net, { seconds: false }) : '—'}</dd></div>
+          <div><dt>NET Detroit</dt><dd>{net ? formatDetroit(net, { seconds: false }) : '—'}</dd></div>
+          <div><dt>Status</dt><dd>{ln.status || '—'}</dd></div>
+        </dl>
+        <small>
+          {inspect.sourceLabel || launchSourceLabel(inspect.source)}
+          {ln.url ? <> · <a href={ln.url} target="_blank" rel="noreferrer">Launch Library</a></> : null}
+        </small>
       </>
     );
   }
@@ -192,6 +275,27 @@ export function hoverSummary(hit) {
   if (hit.kind === 'satellite') {
     return { title: hit.name, lines: [`${hit.group} · NORAD ${hit.norad}`, Number.isFinite(hit.altKm) ? `${hit.altKm.toFixed(0)} km` : 'Altitude unavailable'] };
   }
+  if (hit.kind === 'flight' && hit.aircraft) {
+    const ac = hit.aircraft;
+    return {
+      title: aircraftCallsign(ac),
+      lines: [
+        `${ac.t || 'Type unavailable'} · ${formatAltBaro(ac.alt_baro)}`,
+        ac.gs != null ? `${Number(ac.gs).toFixed(0)} kt · ${ac.track != null ? `${Number(ac.track).toFixed(0)}°` : 'heading —'}` : 'Speed unavailable',
+        'Live · adsb.lol',
+      ],
+    };
+  }
+  if (hit.kind === 'launch' && hit.launch) {
+    return {
+      title: hit.launch.name,
+      lines: [
+        `${hit.launch.rocket || 'Rocket unavailable'} · ${hit.launch.status || 'Status unavailable'}`,
+        hit.launch.net ? formatUtc(hit.launch.net, { seconds: false }) : 'NET unavailable',
+        hit.sourceLabel || launchSourceLabel(hit.source),
+      ],
+    };
+  }
   if (hit.kind === 'eonet' && hit.event) {
     const when = hit.event.date ? formatUtc(hit.event.date, { seconds: false }) : 'Date unavailable';
     return { title: hit.event.title, lines: [hit.event.category, when, 'Live · NASA EONET'] };
@@ -238,6 +342,14 @@ export default function TrueEarthControls({
   inspect,
   onClearInspect,
   hover,
+  regionalCenter,
+  onScanCamera,
+  riding,
+  onRideToggle,
+  observer,
+  pass,
+  onUseMyLocation,
+  locating,
 }) {
   const usgsDown = layers.earthquakes && status?.usgs?.status === 'unavailable';
   const satsDown = layers.satellites && status?.celestrak?.status === 'unavailable';
@@ -245,6 +357,10 @@ export default function TrueEarthControls({
   const cloudsDown = layers.clouds && status?.clouds?.status === 'unavailable';
   const auroraDown = layers.aurora && status?.aurora?.status === 'unavailable';
   const eonetDown = layers.eonet && status?.eonet?.status === 'unavailable';
+  const militaryDown = layers.military && status?.military?.status === 'unavailable';
+  const regionalDown = layers.regional && status?.regional?.status === 'unavailable';
+  const launchesDown = layers.launches && status?.launches?.status === 'unavailable';
+  const esriDown = layers.esri && status?.esri?.status === 'unavailable';
   const tip = hoverSummary(hover);
   const clouds = status?.clouds;
   const aurora = status?.aurora;
@@ -256,7 +372,7 @@ export default function TrueEarthControls({
         <div className="te-panel" id="true-earth-panel">
           <header className="te-head">
             <b>True Earth Live</b>
-            <small>Phase 2 preview · drag to rotate · pinch or wheel to zoom</small>
+            <small>Drag to rotate · pinch or wheel to zoom</small>
           </header>
 
           <label className="te-slider">
@@ -289,7 +405,11 @@ export default function TrueEarthControls({
                 || (layer.id === 'relief' && etopoDown)
                 || (layer.id === 'clouds' && cloudsDown)
                 || (layer.id === 'aurora' && auroraDown)
-                || (layer.id === 'eonet' && eonetDown);
+                || (layer.id === 'eonet' && eonetDown)
+                || (layer.id === 'military' && militaryDown)
+                || (layer.id === 'regional' && regionalDown)
+                || (layer.id === 'launches' && launchesDown)
+                || (layer.id === 'esri' && esriDown);
               return (
                 <li key={layer.id}>
                   <label className="te-check">
@@ -351,6 +471,40 @@ export default function TrueEarthControls({
                   {layer.id === 'eonet' && eonetDown ? (
                     <p className="te-meta te-meta--bad">NASA EONET unavailable. No event markers are drawn.</p>
                   ) : null}
+                  {layer.id === 'military' && status?.military?.status === 'live' ? (
+                    <p className="te-meta">adsb.lol · {status.military.shown} shown / {status.military.count} reported · fetched {status.military.fetchedAt}</p>
+                  ) : null}
+                  {layer.id === 'military' && militaryDown ? (
+                    <p className="te-meta te-meta--bad">Military flights unavailable. No aircraft are drawn.</p>
+                  ) : null}
+                  {layer.id === 'regional' && status?.regional?.status === 'live' ? (
+                    <p className="te-meta">
+                      adsb.lol · {status.regional.shown} shown / {status.regional.count} reported
+                      {status.regional.center ? ` · ${Number(status.regional.center.lat).toFixed(2)}°, ${Number(status.regional.center.lon).toFixed(2)}°` : ''}
+                      {' · '}fetched {status.regional.fetchedAt}
+                    </p>
+                  ) : null}
+                  {layer.id === 'regional' && regionalDown ? (
+                    <p className="te-meta te-meta--bad">Regional flights unavailable. No aircraft are drawn.</p>
+                  ) : null}
+                  {layer.id === 'launches' && status?.launches?.status === 'live' ? (
+                    <p className="te-meta">
+                      {status.launches.sourceLabel || launchSourceLabel(status.launches.source)}
+                      {' · '}{status.launches.count} upcoming · fetched {status.launches.fetchedAt}
+                    </p>
+                  ) : null}
+                  {layer.id === 'launches' && launchesDown ? (
+                    <p className="te-meta te-meta--bad">Launch Library feed unavailable. No pads are drawn.</p>
+                  ) : null}
+                  {layer.id === 'esri' && status?.esri?.status && status.esri.status !== 'unavailable' && status.esri.status !== 'off' && status.esri.status !== 'loading' ? (
+                    <p className="te-meta">Esri World Imagery · LOD z{status.esri.z} · {status.esri.loaded}/{status.esri.total} tiles</p>
+                  ) : null}
+                  {layer.id === 'esri' && esriDown ? (
+                    <p className="te-meta te-meta--bad">Esri imagery unavailable. NASA Blue Marble remains.</p>
+                  ) : null}
+                  {layer.id === 'realSun' && status?.sun ? (
+                    <p className="te-meta">Solar subpoint {status.sun.lat.toFixed(2)}°, {status.sun.lon.toFixed(2)}° · computed from current UTC</p>
+                  ) : null}
                 </li>
               );
             })}
@@ -386,6 +540,15 @@ export default function TrueEarthControls({
                   </figure>
                 ))}
               </div>
+            </div>
+          ) : null}
+
+          {layers.regional ? (
+            <div className="te-scan">
+              <p className="te-meta">
+                Regional scan centre {Number(regionalCenter?.lat ?? 42.3).toFixed(2)}°, {Number(regionalCenter?.lon ?? -85.8).toFixed(2)}° · 250 nm
+              </p>
+              <button type="button" className="te-btn" onClick={onScanCamera}>Scan camera center</button>
             </div>
           ) : null}
 
@@ -427,7 +590,15 @@ export default function TrueEarthControls({
       {inspect && typeof document !== 'undefined' ? createPortal(
         <aside className="te-inspect" aria-live="polite">
           <button type="button" className="te-inspect__close" onClick={onClearInspect} aria-label="Close inspector">×</button>
-          <InspectBody inspect={inspect} />
+          <InspectBody
+            inspect={inspect}
+            riding={riding}
+            onRideToggle={onRideToggle}
+            observer={observer}
+            pass={pass}
+            onUseMyLocation={onUseMyLocation}
+            locating={locating}
+          />
         </aside>,
         document.body,
       ) : null}

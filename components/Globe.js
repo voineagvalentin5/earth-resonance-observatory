@@ -16,6 +16,12 @@ import {
   fetchRainViewerMaps, fetchGoesImage, fetchOvationGrid, fetchEonetEvents, sampleOvation, GOES_SATS,
 } from '../lib/true-earth/phase2-feeds';
 import { composeCloudWeatherCanvas, composeAuroraCanvas } from '../lib/true-earth/compose';
+import {
+  fetchMilitaryFlights, fetchRegionalFlights, fetchUpcomingLaunches,
+  DEFAULT_REGIONAL, FLIGHT_REFRESH_MS, LAUNCH_REFRESH_MS,
+} from '../lib/true-earth/phase3-feeds';
+import { composeEsriEquirect, esriZoomForDistance } from '../lib/true-earth/esri';
+import { footprintRing, horizonFootprint } from '../lib/true-earth/passes';
 
 function lonLatToVec(lat, lon, r = 1) {
   const [x, y, z] = latLonToXYZ(lat, lon, r);
@@ -34,6 +40,7 @@ void main(){
 const earthFrag = `
 uniform sampler2D dayMap; uniform sampler2D nightMap; uniform sampler2D bathyMap;
 uniform vec3 sunDir; uniform float imageryOn; uniform float bathyOn; uniform float reliefOn;
+uniform float realSunOn;
 varying vec2 vUv; varying vec3 vObjN; varying vec3 vViewN; varying vec3 vPos;
 void main(){
   vec3 day = texture2D(dayMap, vUv).rgb;
@@ -47,10 +54,11 @@ void main(){
   }
   vec3 n = normalize(vObjN);
   float c = dot(n, normalize(sunDir));
-  float dayMix = smoothstep(-0.08, 0.18, c);
+  float dayMix = realSunOn > 0.5 ? smoothstep(-0.08, 0.18, c) : 1.0;
   vec3 lit = day * (0.18 + 1.05 * clamp(c, 0.0, 1.0));
   vec3 dark = night * vec3(1.15, 1.05, 0.95) * 0.95;
   vec3 col = mix(dark, lit, dayMix);
+  if (realSunOn < 0.5) col = day * (0.42 + 0.7 * clamp(dot(n, normalize(vec3(0.35, 0.55, 0.75))), 0.0, 1.0));
   if (reliefOn > 0.5) {
     float hill = clamp(dot(n, normalize(sunDir + vec3(0.15, 0.35, 0.2))) * 0.65 + 0.45, 0.35, 1.25);
     col *= hill;
@@ -115,16 +123,22 @@ export default function Globe({
   bathymetry = true,
   satGroups,
   cloudOpacity = 0.72,
+  regionalCenter = DEFAULT_REGIONAL,
+  rideNorad = null,
+  apiRef,
   onInspect,
   onHover,
   onStatus,
+  onRideEnded,
 }) {
   const hostRef = useRef(null);
   const propsRef = useRef({
-    layers, exaggeration, bathymetry, satGroups, cloudOpacity, onInspect, onHover, onStatus, onReady,
+    layers, exaggeration, bathymetry, satGroups, cloudOpacity, regionalCenter, rideNorad,
+    onInspect, onHover, onStatus, onReady, onRideEnded, apiRef,
   });
   propsRef.current = {
-    layers, exaggeration, bathymetry, satGroups, cloudOpacity, onInspect, onHover, onStatus, onReady,
+    layers, exaggeration, bathymetry, satGroups, cloudOpacity, regionalCenter, rideNorad,
+    onInspect, onHover, onStatus, onReady, onRideEnded, apiRef,
   };
 
   useEffect(() => {
@@ -169,7 +183,9 @@ export default function Globe({
       imageryOn: { value: 1 },
       bathyOn: { value: 1 },
       reliefOn: { value: 1 },
+      realSunOn: { value: 1 },
     };
+    const nasaDayMap = uniforms.dayMap.value;
 
     const tilt = new THREE.Group();
     tilt.rotation.z = 23.4 * Math.PI / 180 * 0.6;
@@ -226,6 +242,12 @@ export default function Globe({
     earthGroup.add(overlay);
     const satRoot = new THREE.Group();
     earthGroup.add(satRoot);
+    const flightRoot = new THREE.Group();
+    earthGroup.add(flightRoot);
+    const launchRoot = new THREE.Group();
+    earthGroup.add(launchRoot);
+    const swathRoot = new THREE.Group();
+    earthGroup.add(swathRoot);
 
     const cloudMat = new THREE.MeshBasicMaterial({
       transparent: true, depthWrite: false, opacity: 0.72, side: THREE.FrontSide,
@@ -264,6 +286,16 @@ export default function Globe({
       cloudsLoadedAt: 0,
       ovationLoadedAt: 0,
       eonetLoadedAt: 0,
+      military: null,
+      regional: null,
+      launches: null,
+      militaryLoadedAt: 0,
+      regionalLoadedAt: 0,
+      launchesLoadedAt: 0,
+      regionalKey: '',
+      esri: { z: 0, loading: false, tex: null },
+      riding: false,
+      rideSaved: null,
       feed: {
         usgs: { status: 'loading' },
         celestrak: { status: 'loading' },
@@ -271,6 +303,10 @@ export default function Globe({
         clouds: { status: 'idle' },
         aurora: { status: 'idle' },
         eonet: { status: 'idle' },
+        military: { status: 'idle' },
+        regional: { status: 'idle' },
+        launches: { status: 'idle' },
+        esri: { status: 'idle' },
       },
     };
 
@@ -280,6 +316,10 @@ export default function Globe({
         satCount: state.sats.length,
         quakeCount: state.usgs?.ok ? state.usgs.events.length : null,
         eonetCount: state.eonet?.ok ? state.eonet.events.length : null,
+        militaryCount: state.military?.ok ? state.military.shown : null,
+        regionalCount: state.regional?.ok ? state.regional.shown : null,
+        launchCount: state.launches?.ok ? state.launches.count : null,
+        sun: state.sun || null,
       });
     };
 
@@ -317,9 +357,10 @@ export default function Globe({
     const setSun = () => {
       const s = subsolarPoint(new Date());
       uniforms.sunDir.value.copy(lonLatToVec(s.lat, s.lon));
+      state.sun = s;
     };
     setSun();
-    const sunTimer = setInterval(setSun, 60000);
+    const sunTimer = setInterval(setSun, 15000);
 
     const clearNamed = (name) => {
       const prev = overlay.getObjectByName(name);
@@ -557,9 +598,10 @@ export default function Globe({
       });
       pos.needsUpdate = true;
       satPoints.mesh.geometry.setDrawRange(0, state.sats.length);
-      if (state.selected?.norad) {
-        const rec = state.satrecs.get(state.selected.norad);
-        const live = state.sats.find((s) => s.norad === state.selected.norad);
+      const selectedNorad = state.selected?.norad || propsRef.current.rideNorad;
+      if (selectedNorad) {
+        const rec = state.satrecs.get(selectedNorad);
+        const live = state.sats.find((s) => s.norad === selectedNorad);
         if (rec && live?.ok) {
           const track = orbitTrack(rec, now, mobile ? 64 : 96);
           if (satPoints.track) { satRoot.remove(satPoints.track); disposeObject(satPoints.track); }
@@ -571,15 +613,136 @@ export default function Globe({
           g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
           satPoints.track = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xF2A900, transparent: true, opacity: 0.85 }));
           satRoot.add(satPoints.track);
+          drawSatSwath(live, track);
         }
+      } else {
+        clearSwath();
+      }
+    };
+
+    const flightRadius = (ac) => {
+      const ground = ac.alt_baro === 'ground' || ac.alt_baro == null;
+      const ft = ground ? 0 : Number(ac.alt_baro);
+      const km = Number.isFinite(ft) ? ft * 0.0003048 : 0;
+      return radiusFn(ac.lat, ac.lon) + 0.012 + Math.min(0.038, km / 320);
+    };
+
+    const makeAircraftMesh = (color) => {
+      const shape = new THREE.Shape();
+      shape.moveTo(0, 0.018);
+      shape.lineTo(0.011, -0.012);
+      shape.lineTo(0, -0.006);
+      shape.lineTo(-0.011, -0.012);
+      shape.closePath();
+      const geo = new THREE.ShapeGeometry(shape);
+      geo.rotateX(-Math.PI / 2);
+      return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color, side: THREE.DoubleSide, depthWrite: false, transparent: true, opacity: 0.95,
+      }));
+    };
+
+    const orientAircraft = (mesh, ac) => {
+      const r = flightRadius(ac);
+      const pos = lonLatToVec(ac.lat, ac.lon, r);
+      mesh.position.copy(pos);
+      const up = pos.clone().normalize();
+      const track = Number.isFinite(ac.track) ? ac.track : 0;
+      const north = new THREE.Vector3(0, 1, 0);
+      const east = new THREE.Vector3().crossVectors(north, up);
+      if (east.lengthSq() < 1e-8) east.set(1, 0, 0);
+      east.normalize();
+      const n2 = new THREE.Vector3().crossVectors(up, east).normalize();
+      const heading = n2.multiplyScalar(Math.cos(track * Math.PI / 180))
+        .add(east.multiplyScalar(Math.sin(track * Math.PI / 180)))
+        .normalize();
+      const look = pos.clone().add(heading);
+      mesh.up.copy(up);
+      mesh.lookAt(look);
+    };
+
+    const clearGroup = (group) => {
+      group.children.slice().forEach((ch) => { group.remove(ch); disposeObject(ch); });
+    };
+
+    const buildFlights = () => {
+      clearGroup(flightRoot);
+      const L = propsRef.current.layers || {};
+      const addList = (list, color, kind) => {
+        if (!list?.length) return;
+        list.forEach((ac) => {
+          const mesh = makeAircraftMesh(color);
+          mesh.userData = { kind, hex: ac.hex };
+          orientAircraft(mesh, ac);
+          flightRoot.add(mesh);
+        });
+      };
+      if (L.military && state.military?.ok) addList(state.military.aircraft, 0xe23b3b, 'military');
+      if (L.regional && state.regional?.ok) addList(state.regional.aircraft, 0xF2A900, 'regional');
+    };
+
+    const buildLaunches = () => {
+      clearGroup(launchRoot);
+      const list = state.launches?.ok ? state.launches.launches : [];
+      if (!list.length) return;
+      list.forEach((ln) => {
+        const r = radiusFn(ln.lat, ln.lon) + 0.01;
+        const mesh = new THREE.Mesh(
+          new THREE.ConeGeometry(0.012, 0.028, 8),
+          new THREE.MeshBasicMaterial({ color: 0x5fd4ff, depthWrite: false }),
+        );
+        const pos = lonLatToVec(ln.lat, ln.lon, r);
+        mesh.position.copy(pos);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), pos.clone().normalize());
+        mesh.userData = { kind: 'launch', id: ln.id };
+        launchRoot.add(mesh);
+      });
+    };
+
+    const clearSwath = () => {
+      swathRoot.children.slice().forEach((ch) => { swathRoot.remove(ch); disposeObject(ch); });
+    };
+
+    const drawSatSwath = (live, track) => {
+      clearSwath();
+      if (!live?.ok) return;
+      const ring = footprintRing(live.lat, live.lon, live.altKm, mobile ? 48 : 72);
+      const ringPos = [];
+      for (let i = 0; i < ring.length - 1; i += 1) {
+        const a = ring[i]; const b = ring[i + 1];
+        ringPos.push(
+          ...latLonToXYZ(a.lat, a.lon, radiusFn(a.lat, a.lon) + 0.003),
+          ...latLonToXYZ(b.lat, b.lon, radiusFn(b.lat, b.lon) + 0.003),
+        );
+      }
+      const rg = new THREE.BufferGeometry();
+      rg.setAttribute('position', new THREE.Float32BufferAttribute(ringPos, 3));
+      swathRoot.add(new THREE.LineSegments(rg, new THREE.LineBasicMaterial({
+        color: 0x7be36b, transparent: true, opacity: 0.9, depthWrite: false,
+      })));
+      if (track?.length) {
+        const gpos = [];
+        for (let i = 0; i < track.length - 1; i += 1) {
+          const a = track[i]; const b = track[i + 1];
+          gpos.push(
+            ...latLonToXYZ(a.lat, a.lon, radiusFn(a.lat, a.lon) + 0.002),
+            ...latLonToXYZ(b.lat, b.lon, radiusFn(b.lat, b.lon) + 0.002),
+          );
+        }
+        const gg = new THREE.BufferGeometry();
+        gg.setAttribute('position', new THREE.Float32BufferAttribute(gpos, 3));
+        swathRoot.add(new THREE.LineSegments(gg, new THREE.LineBasicMaterial({
+          color: 0xF2A900, transparent: true, opacity: 0.7, depthWrite: false,
+        })));
       }
     };
 
     const syncLayers = async () => {
       const L = propsRef.current.layers || {};
-      uniforms.imageryOn.value = L.imagery === false ? 0 : 1;
+      uniforms.imageryOn.value = (L.imagery === false && !L.esri) ? 0 : 1;
+      uniforms.realSunOn.value = L.realSun === false ? 0 : 1;
       atmo.visible = L.atmosphere !== false;
       applyDisplacement();
+      syncEsri().catch(() => {});
 
       const need = async (flag, key, loaderFn, builder) => {
         if (!L[flag]) { clearNamed(key); return; }
@@ -621,6 +784,166 @@ export default function Globe({
       else satRoot.visible = false;
 
       await syncPhase2Shells();
+      await syncPhase3Feeds();
+    };
+
+    const loadMilitary = async () => {
+      if (state.militaryPromise) return state.militaryPromise;
+      state.militaryPromise = (async () => {
+        const cap = mobile ? 80 : 180;
+        state.military = await fetchMilitaryFlights({ cap });
+        state.militaryLoadedAt = Date.now();
+        state.feed.military = state.military.ok
+          ? {
+            status: 'live',
+            fetchedAt: state.military.fetchedAt,
+            count: state.military.count,
+            shown: state.military.shown,
+            source: state.military.source,
+          }
+          : {
+            status: 'unavailable',
+            fetchedAt: state.military.fetchedAt,
+            error: state.military.error,
+            source: state.military.source,
+          };
+        report();
+      })();
+      try { await state.militaryPromise; } finally { state.militaryPromise = null; }
+    };
+
+    const regionalQuery = () => {
+      const c = propsRef.current.regionalCenter || DEFAULT_REGIONAL;
+      return {
+        lat: Number(c.lat) || DEFAULT_REGIONAL.lat,
+        lon: Number(c.lon) || DEFAULT_REGIONAL.lon,
+        dist: Number(c.dist) || DEFAULT_REGIONAL.dist,
+      };
+    };
+
+    const loadRegional = async () => {
+      if (state.regionalPromise) return state.regionalPromise;
+      const q = regionalQuery();
+      const key = `${q.lat.toFixed(3)},${q.lon.toFixed(3)},${q.dist}`;
+      state.regionalPromise = (async () => {
+        const cap = mobile ? 48 : 140;
+        state.regional = await fetchRegionalFlights(q, { cap });
+        state.regionalLoadedAt = Date.now();
+        state.regionalKey = key;
+        state.feed.regional = state.regional.ok
+          ? {
+            status: 'live',
+            fetchedAt: state.regional.fetchedAt,
+            count: state.regional.count,
+            shown: state.regional.shown,
+            source: state.regional.source,
+            center: state.regional.center,
+          }
+          : {
+            status: 'unavailable',
+            fetchedAt: state.regional.fetchedAt,
+            error: state.regional.error,
+            source: state.regional.source,
+            center: state.regional.center,
+          };
+        report();
+      })();
+      try { await state.regionalPromise; } finally { state.regionalPromise = null; }
+    };
+
+    const loadLaunches = async () => {
+      if (state.launchesPromise) return state.launchesPromise;
+      state.launchesPromise = (async () => {
+        state.launches = await fetchUpcomingLaunches();
+        state.launchesLoadedAt = Date.now();
+        state.feed.launches = state.launches.ok
+          ? {
+            status: 'live',
+            fetchedAt: state.launches.fetchedAt,
+            count: state.launches.count,
+            source: state.launches.source,
+            sourceLabel: state.launches.sourceLabel,
+          }
+          : {
+            status: 'unavailable',
+            fetchedAt: state.launches.fetchedAt,
+            error: state.launches.error,
+            source: state.launches.source,
+            sourceLabel: state.launches.sourceLabel,
+          };
+        report();
+      })();
+      try { await state.launchesPromise; } finally { state.launchesPromise = null; }
+    };
+
+    const syncPhase3Feeds = async () => {
+      const L = propsRef.current.layers || {};
+      if (L.military) {
+        if (!state.militaryLoadedAt || Date.now() - state.militaryLoadedAt > FLIGHT_REFRESH_MS) await loadMilitary();
+      } else {
+        state.military = state.military && !L.military ? state.military : state.military;
+      }
+      if (L.regional) {
+        const q = regionalQuery();
+        const key = `${q.lat.toFixed(3)},${q.lon.toFixed(3)},${q.dist}`;
+        if (!state.regionalLoadedAt || state.regionalKey !== key || Date.now() - state.regionalLoadedAt > FLIGHT_REFRESH_MS) {
+          await loadRegional();
+        }
+      }
+      if (L.launches) {
+        if (!state.launchesLoadedAt || Date.now() - state.launchesLoadedAt > LAUNCH_REFRESH_MS) await loadLaunches();
+      }
+      flightRoot.visible = !!(L.military || L.regional);
+      launchRoot.visible = !!L.launches;
+      if (L.military || L.regional) buildFlights();
+      else clearGroup(flightRoot);
+      if (L.launches) buildLaunches();
+      else clearGroup(launchRoot);
+    };
+
+    const syncEsri = async () => {
+      const L = propsRef.current.layers || {};
+      if (!L.esri) {
+        if (uniforms.dayMap.value !== nasaDayMap) uniforms.dayMap.value = nasaDayMap;
+        state.feed.esri = { status: 'off' };
+        return;
+      }
+      const z = esriZoomForDistance(camera.position.length(), mobile);
+      if (state.esri.tex && state.esri.z === z) {
+        uniforms.dayMap.value = state.esri.tex;
+        return;
+      }
+      if (state.esri.loading) return;
+      state.esri.loading = true;
+      state.feed.esri = { status: 'loading', z };
+      report();
+      try {
+        const mosaic = await composeEsriEquirect({ z, width: mobile ? 1024 : (z >= 4 ? 2048 : 2048) });
+        if (state.esri.tex) state.esri.tex.dispose();
+        const texE = new THREE.CanvasTexture(mosaic.canvas);
+        texE.colorSpace = THREE.SRGBColorSpace;
+        texE.wrapS = THREE.RepeatWrapping;
+        texE.anisotropy = Math.min(8, aniso);
+        texE.needsUpdate = true;
+        state.esri = { z, loading: false, tex: texE, loaded: mosaic.loaded, total: mosaic.total };
+        if (propsRef.current.layers?.esri) uniforms.dayMap.value = texE;
+        state.feed.esri = {
+          status: mosaic.loaded < mosaic.total ? 'partial' : 'live',
+          z,
+          loaded: mosaic.loaded,
+          total: mosaic.total,
+          source: 'Esri World Imagery',
+        };
+      } catch (err) {
+        state.esri.loading = false;
+        uniforms.dayMap.value = nasaDayMap;
+        state.feed.esri = {
+          status: 'unavailable',
+          error: err?.message || 'Esri imagery unavailable',
+          source: 'Esri World Imagery',
+        };
+      }
+      report();
     };
 
     const loadEonet = async () => {
@@ -921,6 +1244,18 @@ export default function Globe({
         const satHit = nearestScreen(state.sats.filter((s) => s.ok), cx, cy, rect, (s) => [s.x, s.y, s.z]);
         if (satHit) markerHits.push({ kind: 'satellite', ...satHit });
       }
+      if (L.military && state.military?.ok) {
+        const milHit = nearestScreen(state.military.aircraft, cx, cy, rect, (ac) => latLonToXYZ(ac.lat, ac.lon, flightRadius(ac)));
+        if (milHit) markerHits.push({ kind: 'flight', military: true, ...milHit });
+      }
+      if (L.regional && state.regional?.ok) {
+        const civHit = nearestScreen(state.regional.aircraft, cx, cy, rect, (ac) => latLonToXYZ(ac.lat, ac.lon, flightRadius(ac)));
+        if (civHit) markerHits.push({ kind: 'flight', military: false, ...civHit });
+      }
+      if (L.launches && state.launches?.ok) {
+        const lnHit = nearestScreen(state.launches.launches, cx, cy, rect, (ln) => latLonToXYZ(ln.lat, ln.lon, radiusFn(ln.lat, ln.lon) + 0.01));
+        if (lnHit) markerHits.push({ kind: 'launch', ...lnHit });
+      }
       if (L.eonet && state.eonet?.ok) {
         const eonetHit = nearestScreen(state.eonet.events, cx, cy, rect, (e) => latLonToXYZ(e.lat, e.lon, radiusFn(e.lat, e.lon) + 0.004));
         if (eonetHit) markerHits.push({ kind: 'eonet', ...eonetHit });
@@ -951,6 +1286,35 @@ export default function Globe({
           source: 'CelesTrak GP + satellite.js SGP4',
           badge: 'live',
           highlight: [live.x, live.y, live.z],
+          footprint: horizonFootprint(live.altKm),
+        };
+      }
+      if (marker?.kind === 'flight') {
+        const ac = marker.item;
+        return {
+          kind: 'flight',
+          military: !!marker.military,
+          aircraft: ac,
+          lat: ac.lat,
+          lon: ac.lon,
+          badge: 'live',
+          source: 'adsb.lol',
+          fetchedAt: marker.military ? state.military?.fetchedAt : state.regional?.fetchedAt,
+          highlight: latLonToXYZ(ac.lat, ac.lon, flightRadius(ac)),
+        };
+      }
+      if (marker?.kind === 'launch') {
+        const ln = marker.item;
+        return {
+          kind: 'launch',
+          launch: ln,
+          lat: ln.lat,
+          lon: ln.lon,
+          badge: 'live',
+          source: state.launches.source,
+          sourceLabel: state.launches.sourceLabel,
+          fetchedAt: state.launches.fetchedAt,
+          highlight: latLonToXYZ(ln.lat, ln.lon, radiusFn(ln.lat, ln.lon) + 0.01),
         };
       }
       const ll = surfaceHit(cx, cy, rect);
@@ -1119,6 +1483,80 @@ export default function Globe({
       setHighlight(hit);
       propsRef.current.onInspect?.(hit);
     };
+
+    const getViewCenter = () => {
+      const local = earthGroup.worldToLocal(camera.position.clone());
+      return xyzToLatLon(local.x, local.y, local.z);
+    };
+
+    const stopRide = (silent) => {
+      if (!state.riding) return;
+      state.riding = false;
+      controls.enabled = true;
+      if (state.rideSaved) {
+        camera.position.copy(state.rideSaved.position);
+        controls.target.copy(state.rideSaved.target);
+        camera.up.copy(state.rideSaved.up);
+        camera.updateProjectionMatrix();
+        state.rideSaved = null;
+      }
+      if (!silent) propsRef.current.onRideEnded?.();
+    };
+
+    const startRide = (norad) => {
+      const live = state.sats.find((s) => s.norad === norad && s.ok);
+      if (!live) return false;
+      if (!state.riding) {
+        state.rideSaved = {
+          position: camera.position.clone(),
+          target: controls.target.clone(),
+          up: camera.up.clone(),
+        };
+      }
+      state.riding = true;
+      state.selected = { norad };
+      controls.enabled = false;
+      host.dataset.userOrbit = '1';
+      return true;
+    };
+
+    const applyRideCamera = () => {
+      const norad = propsRef.current.rideNorad;
+      if (!norad) {
+        if (state.riding) stopRide(true);
+        return;
+      }
+      if (!state.riding) startRide(norad);
+      const live = state.sats.find((s) => s.norad === norad && s.ok);
+      if (!live) return;
+      const satLocal = new THREE.Vector3(live.x, live.y, live.z);
+      const satWorld = earthGroup.localToWorld(satLocal.clone());
+      const earthWorld = earthGroup.localToWorld(new THREE.Vector3(0, 0, 0));
+      const radial = satWorld.clone().sub(earthWorld).normalize();
+      const rec = state.satrecs.get(norad);
+      let ahead = satWorld.clone();
+      if (rec) {
+        const nxt = propagateGp(rec, new Date(Date.now() + 8000));
+        if (nxt) ahead = earthGroup.localToWorld(new THREE.Vector3(nxt.x, nxt.y, nxt.z));
+      }
+      const vel = ahead.sub(satWorld);
+      if (vel.lengthSq() < 1e-10) vel.copy(radial);
+      else vel.normalize();
+      const back = Math.max(0.28, live.r * 0.22);
+      camera.position.copy(satWorld).addScaledVector(radial, back * 0.85).addScaledVector(vel, -back);
+      camera.up.copy(vel);
+      camera.lookAt(earthWorld);
+    };
+
+    if (propsRef.current.apiRef) {
+      propsRef.current.apiRef.current = {
+        getViewCenter,
+        startRide,
+        stopRide,
+        getSatrec: (norad) => state.satrecs.get(norad) || null,
+        getLiveSat: (norad) => state.sats.find((s) => s.norad === norad) || null,
+      };
+    }
     renderer.domElement.style.cursor = 'grab';
     renderer.domElement.addEventListener('pointerdown', markDown);
     renderer.domElement.addEventListener('pointermove', onMove);
@@ -1150,7 +1588,10 @@ export default function Globe({
       const dt = Math.min(0.05, (now - last) / 1000 || 0.033);
       last = now;
       const L = propsRef.current.layers || {};
-      const sig = JSON.stringify({ L, e: propsRef.current.exaggeration, b: propsRef.current.bathymetry, s: propsRef.current.satGroups });
+      const sig = JSON.stringify({
+        L, e: propsRef.current.exaggeration, b: propsRef.current.bathymetry, s: propsRef.current.satGroups,
+        rc: propsRef.current.regionalCenter,
+      });
       if (sig !== lastLayerSig) {
         lastLayerSig = sig;
         state.layersBuilt = {};
@@ -1161,7 +1602,7 @@ export default function Globe({
         applyDisplacement();
         applyShellScale();
       }
-      if (!reduce && !host.dataset.userOrbit) earthGroup.rotation.y = baseRot + ((now - t0) / 1000) * 0.035;
+      if (!reduce && !host.dataset.userOrbit && !state.riding) earthGroup.rotation.y = baseRot + ((now - t0) / 1000) * 0.035;
       if (L.winds && !reduce) stepWinds(dt);
       if (now - lastSat > 1000) { lastSat = now; updateSatellites(new Date()); }
       if (now - (state._phase2Tick || 0) > 30000) {
@@ -1171,7 +1612,19 @@ export default function Globe({
         const staleEonet = L.eonet && Date.now() - state.eonetLoadedAt > 5 * 60 * 1000;
         if (staleClouds || staleAurora || staleEonet) syncPhase2Shells().catch(() => {});
       }
-      controls.update();
+      if (now - (state._phase3Tick || 0) > 5000) {
+        state._phase3Tick = now;
+        const q = regionalQuery();
+        const key = `${q.lat.toFixed(3)},${q.lon.toFixed(3)},${q.dist}`;
+        const staleMil = L.military && Date.now() - state.militaryLoadedAt > FLIGHT_REFRESH_MS;
+        const staleReg = L.regional && (state.regionalKey !== key || Date.now() - state.regionalLoadedAt > FLIGHT_REFRESH_MS);
+        const staleLaunch = L.launches && Date.now() - state.launchesLoadedAt > LAUNCH_REFRESH_MS;
+        if (staleMil || staleReg || staleLaunch) syncPhase3Feeds().catch(() => {});
+        if (L.esri) syncEsri().catch(() => {});
+        uniforms.realSunOn.value = L.realSun === false ? 0 : 1;
+      }
+      applyRideCamera();
+      if (!state.riding) controls.update();
       renderer.render(scene, camera);
     };
     raf = requestAnimationFrame(frame);
@@ -1198,6 +1651,10 @@ export default function Globe({
       auroraShell.geometry.dispose();
       auroraMat.map?.dispose?.();
       auroraMat.dispose();
+      clearGroup(flightRoot);
+      clearGroup(launchRoot);
+      clearSwath();
+      state.esri.tex?.dispose?.();
       renderer.dispose();
       if (renderer.domElement.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement);
     };
