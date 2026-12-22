@@ -398,6 +398,32 @@ button { font: inherit; color: inherit; cursor: pointer; }
   width: 44px; padding: 0; font-size: 18px; line-height: 1;
 }
 .te-inspect b { display: block; margin-bottom: 4px; color: #F2A900; font-size: 13px; }
+.te-inspect__badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+.te-regime {
+  display: inline-flex; align-items: center; min-height: 22px; padding: 2px 8px;
+  border-radius: 999px; font: 700 10px/1 var(--font-sans); letter-spacing: 0.06em;
+  border: 1px solid rgba(242, 169, 0, 0.45); color: #ffe7b0; background: rgba(242, 169, 0, 0.14);
+}
+.te-regime--meo { border-color: rgba(95, 212, 255, 0.45); color: #d4ecff; background: rgba(95, 212, 255, 0.14); }
+.te-regime--geo { border-color: rgba(123, 227, 107, 0.45); color: #d7f5d0; background: rgba(123, 227, 107, 0.14); }
+.te-regime--heo { border-color: rgba(180, 140, 255, 0.45); color: #eadfff; background: rgba(180, 140, 255, 0.14); }
+.odv-legend {
+  position: absolute; left: 10px; bottom: 28px; z-index: 6;
+  width: min(260px, calc(100% - 20px)); padding: 8px 10px;
+  border: 1px solid rgba(242, 169, 0, 0.4); border-radius: 8px;
+  background: rgba(6, 10, 16, 0.88); color: var(--text);
+  pointer-events: auto;
+}
+.space-field.odv-open .floating-card,
+.space-field.odv-open .resonance-mode { opacity: 0.28; }
+.odv-legend b { display: block; color: #F2A900; font-size: 12px; letter-spacing: 0.04em; margin-bottom: 4px; }
+.odv-legend span { display: block; font-size: 11px; line-height: 1.4; }
+.odv-legend__leo { color: #F2A900; }
+.odv-legend__meo { color: #5fd4ff; }
+.odv-legend__geo { color: #7be36b; }
+.odv-legend small { display: block; margin-top: 6px; font-size: 10px; line-height: 1.35; color: var(--muted); }
+.odv-legend__toggles { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.odv-legend__toggles .earth-tool-btn { min-height: 36px; padding: 6px 10px; font-size: 11px; }
 .te-inspect dl { margin: 8px 0; display: grid; gap: 4px; }
 .te-inspect dl div { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; }
 .te-inspect dt { color: var(--muted); }
@@ -722,6 +748,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .earth-panel { min-height: 0; }
   .earth-panel .space-field { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 30px 10px 26px; }
   .globe-wrap { position: relative; inset: auto; grid-column: 1 / -1; height: 420px; order: -1; }
+  .odv-legend { top: auto; bottom: 8px; left: 8px; width: min(240px, calc(100% - 16px)); }
+  .odv-legend__toggles .earth-tool-btn { min-height: 44px; }
+  body.odv-open .te-inspect {
+    top: auto;
+    max-height: min(30vh, 220px);
+  }
+  body.odv-open .te-pass { display: none; }
+  body.odv-open .globe-wrap { height: 460px; }
   .te-panel { top: 8px; width: min(250px, calc(100% - 16px)); max-height: min(280px, calc(100% - 56px)); }
   .te-inspect { right: 8px; bottom: 12px; left: 8px; width: auto; }
   .te-ride-pill, .te-inspect-chip {

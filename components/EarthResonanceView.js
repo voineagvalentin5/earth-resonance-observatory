@@ -8,7 +8,7 @@ import { useStore } from '../stores/useStore';
 import { useLayout } from '../stores/useLayout';
 import { fmt, signed, fmtTemp } from '../lib/format';
 import { DEFAULT_LAYERS } from '../lib/true-earth/catalog';
-import { SAT_GROUPS } from '../lib/true-earth/feeds';
+import { SAT_GROUPS, ORBITAL_DATA_GROUPS } from '../lib/true-earth/feeds';
 import { DEFAULT_REGIONAL } from '../lib/true-earth/phase3-feeds';
 import { DEFAULT_OBSERVER, nextOverheadPass } from '../lib/true-earth/passes';
 
@@ -44,8 +44,17 @@ export default function EarthResonanceView() {
   const overlaysHidden = hudMode === 'minimal' || minimized.overlays;
   const riding = !!(rideNorad && inspect?.kind === 'satellite' && inspect.norad === rideNorad);
   const [phoneUi, setPhoneUi] = useState(false);
+  const [orbitalDataView, setOrbitalDataView] = useState(false);
+  const [umbraOn, setUmbraOn] = useState(true);
+  const [magnetosphereOn, setMagnetosphereOn] = useState(false);
+  const satGroupsBeforeOrbital = useRef(null);
   const rideAltKm = rideLive?.altKm ?? inspect?.altKm;
   const rideAltLabel = Number.isFinite(rideAltKm) ? `${Math.round(rideAltKm)} km` : 'altitude unavailable';
+  const spaceWeather = {
+    kp: payload?.latest?.kpEstimated?.value ?? payload?.latest?.kpOfficial?.value ?? null,
+    speed: payload?.latest?.solarWind?.speed ?? null,
+    bz: payload?.latest?.solarWind?.bz ?? null,
+  };
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 700px)');
@@ -54,6 +63,11 @@ export default function EarthResonanceView() {
     mq.addEventListener('change', sync);
     return () => mq.removeEventListener('change', sync);
   }, []);
+
+  useEffect(() => {
+    document.body.classList.toggle('odv-open', orbitalDataView);
+    return () => document.body.classList.remove('odv-open');
+  }, [orbitalDataView]);
 
   const stopRide = () => {
     setRideNorad(null);
@@ -83,6 +97,35 @@ export default function EarthResonanceView() {
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, [riding, rideNorad]);
+
+  useEffect(() => {
+    if (inspect?.kind !== 'satellite' || !inspect.norad) return undefined;
+    const tick = () => {
+      const live = globeApi.current?.getLiveSat?.(inspect.norad);
+      if (!live?.ok) return;
+      setInspect((prev) => {
+        if (!prev || prev.kind !== 'satellite' || prev.norad !== inspect.norad) return prev;
+        return {
+          ...prev,
+          altKm: live.altKm,
+          speedKmS: live.speedKmS,
+          lat: live.lat,
+          lon: live.lon,
+          inclinationDeg: live.inclinationDeg ?? prev.inclinationDeg,
+          periodMin: live.periodMin ?? prev.periodMin,
+          apogeeKm: live.apogeeKm ?? prev.apogeeKm,
+          perigeeKm: live.perigeeKm ?? prev.perigeeKm,
+          eccentricity: live.eccentricity ?? prev.eccentricity,
+          illumination: live.illumination || prev.illumination,
+          regime: live.regime || prev.regime,
+          epoch: live.epoch || prev.epoch,
+        };
+      });
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [inspect?.kind, inspect?.norad]);
 
   useEffect(() => {
     if (inspect?.kind !== 'satellite') {
@@ -148,6 +191,21 @@ export default function EarthResonanceView() {
     );
   };
 
+  const toggleOrbitalData = () => {
+    setOrbitalDataView((on) => {
+      const next = !on;
+      if (next) {
+        satGroupsBeforeOrbital.current = satGroups;
+        setSatGroups((prev) => ({ ...prev, ...ORBITAL_DATA_GROUPS }));
+        setLayers((prev) => ({ ...prev, satellites: true }));
+      } else if (satGroupsBeforeOrbital.current) {
+        setSatGroups(satGroupsBeforeOrbital.current);
+        satGroupsBeforeOrbital.current = null;
+      }
+      return next;
+    });
+  };
+
   const toolbar = (
     <div className="earth-toolbar">
       <button
@@ -158,6 +216,15 @@ export default function EarthResonanceView() {
         onClick={() => setPanelOpen((v) => !v)}
       >
         {panelOpen ? 'Hide layers' : 'True Earth layers'}
+      </button>
+      <button
+        type="button"
+        className={`earth-tool-btn ${orbitalDataView ? 'is-on' : ''}`}
+        aria-pressed={orbitalDataView}
+        aria-label={orbitalDataView ? 'Leave Orbital Data View' : 'Open Orbital Data View'}
+        onClick={toggleOrbitalData}
+      >
+        {orbitalDataView ? 'Earth view' : 'Orbital Data'}
       </button>
       <button
         type="button"
@@ -197,7 +264,7 @@ export default function EarthResonanceView() {
         </>
       )}
     >
-      <div className={`space-field ${overlaysHidden ? 'overlays-hidden' : ''}`}>
+      <div className={`space-field ${overlaysHidden ? 'overlays-hidden' : ''} ${orbitalDataView ? 'odv-open' : ''}`}>
         <div className={`globe-wrap ${ready ? 'ready' : ''}`}>
           <Globe
             onReady={() => setReady(true)}
@@ -208,6 +275,10 @@ export default function EarthResonanceView() {
             cloudOpacity={cloudOpacity}
             regionalCenter={regionalCenter}
             rideNorad={rideNorad}
+            orbitalDataView={orbitalDataView}
+            umbraOn={umbraOn}
+            magnetosphereOn={magnetosphereOn}
+            spaceWeather={spaceWeather}
             apiRef={globeApi}
             onInspect={(hit) => {
               setInspect(hit);
@@ -347,6 +418,32 @@ export default function EarthResonanceView() {
             <b>Schumann reference only · not live</b>
           </div>
         )}
+        {orbitalDataView ? (
+          <div className="odv-legend" role="region" aria-label="Orbital Data View legend">
+            <b>Orbital Data View</b>
+            <span className="odv-legend__leo">LEO · ISS, NOAA, Starlink</span>
+            <span className="odv-legend__meo">MEO · GNSS</span>
+            <span className="odv-legend__geo">GEO · geostationary belt</span>
+            <small>Live CelesTrak GP + satellite.js SGP4. Altitude labels stay in kilometres. Display radii are spaced so the shells stay readable.</small>
+            <div className="odv-legend__toggles">
+              <button type="button" className={`earth-tool-btn ${umbraOn ? 'is-on' : ''}`} aria-pressed={umbraOn} onClick={() => setUmbraOn((v) => !v)}>
+                {umbraOn ? 'Umbra on' : 'Umbra off'}
+              </button>
+              <button type="button" className={`earth-tool-btn ${magnetosphereOn ? 'is-on' : ''}`} aria-pressed={magnetosphereOn} onClick={() => setMagnetosphereOn((v) => !v)}>
+                {magnetosphereOn ? 'Magnetosphere on' : 'Magnetosphere off'}
+              </button>
+            </div>
+            {magnetosphereOn ? (
+              <small>
+                Van Allen / magnetosphere shells are NOAA-driven reference geometry
+                {Number.isFinite(spaceWeather.kp) ? ` · Kp ${Number(spaceWeather.kp).toFixed(2)}` : ' · Kp unavailable'}
+                {Number.isFinite(spaceWeather.speed) ? ` · wind ${Math.round(spaceWeather.speed)} km/s` : ' · solar wind unavailable'}
+                {Number.isFinite(spaceWeather.bz) ? ` · Bz ${Number(spaceWeather.bz).toFixed(1)} nT` : ' · Bz unavailable'}
+                . Unavailable live values are left blank.
+              </small>
+            ) : null}
+          </div>
+        ) : null}
         <p className="globe-credit">NASA Blue Marble + night lights · ETOPO 2022 · USGS / CelesTrak / GOES / RainViewer / OVATION / EONET / adsb.lol / Launch Library when live · Esri World Imagery when enabled · day/night from computed sun position</p>
       </div>
     </HudPanel>
