@@ -1188,9 +1188,11 @@ export default function Globe({
       }
       try {
         const canvas = composeAuroraCanvas(state.ovation);
-        const texA = new THREE.CanvasTexture(canvas);
+        const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+        const texA = new THREE.DataTexture(pixels.data, canvas.width, canvas.height);
         texA.colorSpace = THREE.NoColorSpace;
         texA.wrapS = THREE.RepeatWrapping;
+        texA.flipY = true;
         texA.minFilter = THREE.LinearFilter;
         texA.magFilter = THREE.LinearFilter;
         texA.needsUpdate = true;
