@@ -411,7 +411,24 @@ button { font: inherit; color: inherit; cursor: pointer; }
   border: 0; background: transparent; color: var(--text-2); font-size: 22px;
 }
 .te-inspect__min { font-size: 26px; line-height: 1; }
-.te-inspect a { color: #F2A900; }
+.te-inspect a { color: #F2A900; overflow-wrap: anywhere; }
+.te-source {
+  margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--line);
+  min-width: 0; max-width: 100%;
+}
+.te-source > b { display: block; margin-bottom: 6px; color: #F2A900; font-size: 11px; letter-spacing: 0.04em; }
+.te-source__pill {
+  display: inline-flex; align-items: center; max-width: 100%;
+  min-height: 22px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid rgba(95, 212, 255, 0.35);
+  background: rgba(95, 212, 255, 0.10); color: #d7f4ff;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.03em;
+}
+.te-source__pill--observed { border-color: rgba(242, 169, 0, 0.4); background: rgba(242, 169, 0, 0.12); color: #ffe7b0; }
+.te-source__pill--schematic { border-color: rgba(180, 140, 255, 0.4); background: rgba(180, 140, 255, 0.12); color: #e4d7ff; }
+.te-source__pill--unavailable { border-color: rgba(255, 107, 107, 0.4); background: rgba(255, 107, 107, 0.12); color: #ffd0d0; }
+.te-source__stamp, .te-source__name { margin: 6px 0 0; font-size: 11px; line-height: 1.35; color: var(--text-2); overflow-wrap: anywhere; }
+.te-inspect { overflow-x: hidden; }
 .te-tooltip {
   position: fixed; z-index: 30; pointer-events: none;
   min-width: 160px; max-width: 240px; padding: 8px 10px;
