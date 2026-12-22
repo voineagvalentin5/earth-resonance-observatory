@@ -4,7 +4,7 @@ import { LAYER_CATALOG } from '../lib/true-earth/catalog';
 import { SAT_GROUPS } from '../lib/true-earth/feeds';
 import { formatElev } from '../lib/true-earth/pick';
 import { formatUtc, formatDetroit } from '../lib/time';
-import { formatAltBaro, aircraftCallsign, launchSourceLabel } from '../lib/true-earth/phase3-feeds';
+import { formatAltBaro, aircraftCallsign, launchSourceLabel, DEFAULT_REGIONAL } from '../lib/true-earth/phase3-feeds';
 import { DEFAULT_OBSERVER } from '../lib/true-earth/passes';
 
 function Badge({ mode, unavailable }) {
@@ -568,7 +568,7 @@ export default function TrueEarthControls({
           {layers.regional ? (
             <div className="te-scan">
               <p className="te-meta">
-                Regional scan centre {Number(regionalCenter?.lat ?? 42.3).toFixed(2)}°, {Number(regionalCenter?.lon ?? -85.8).toFixed(2)}° · 250 nm
+                Regional scan centre {Number(regionalCenter?.lat ?? DEFAULT_REGIONAL.lat).toFixed(2)}°, {Number(regionalCenter?.lon ?? DEFAULT_REGIONAL.lon).toFixed(2)}° · 250 nm
               </p>
               <button type="button" className="te-btn" onClick={onScanCamera}>Scan camera center</button>
             </div>

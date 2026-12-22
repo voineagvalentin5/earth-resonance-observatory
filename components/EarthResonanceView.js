@@ -142,7 +142,7 @@ export default function EarthResonanceView() {
       },
       () => {
         setLocating(false);
-        setPass((prev) => ({ ...(prev || {}), found: false, message: 'Location permission was not granted. Observer stays at Gobles, MI.' }));
+        setPass((prev) => ({ ...(prev || {}), found: false, message: 'Location permission was not granted. Observer stays at Central US.' }));
       },
       { enableHighAccuracy: false, timeout: 12000, maximumAge: 60000 },
     );
