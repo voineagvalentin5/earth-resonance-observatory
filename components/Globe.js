@@ -54,23 +54,83 @@ void main(){
   }
   vec3 n = normalize(vObjN);
   float c = dot(n, normalize(sunDir));
-  float dayMix = realSunOn > 0.5 ? smoothstep(-0.08, 0.18, c) : 1.0;
+  float dayMix = realSunOn > 0.5 ? smoothstep(-0.22, 0.32, c) : 1.0;
+  float lightsOn = realSunOn > 0.5 ? (1.0 - smoothstep(-0.40, -0.14, c)) : 0.0;
   vec3 lit = day * (0.18 + 1.05 * clamp(c, 0.0, 1.0));
-  vec3 dark = night * vec3(1.15, 1.05, 0.95) * 0.95;
-  vec3 col = mix(dark, lit, dayMix);
+  vec3 twilightGround = day * vec3(0.34, 0.30, 0.28) + vec3(0.03, 0.025, 0.04);
+  vec3 dark = night * vec3(1.15, 1.05, 0.95) * 0.95 * lightsOn;
+  vec3 nightBase = mix(twilightGround * 0.42, dark + twilightGround * 0.08, lightsOn);
+  vec3 duskBand = mix(nightBase, lit, dayMix);
+  float graze = exp(-pow(c / 0.15, 2.0));
+  float deepTwilight = smoothstep(0.18, -0.06, c) * (1.0 - smoothstep(-0.10, -0.34, c));
+  vec3 duskTint = vec3(0.86, 0.52, 0.34);
+  vec3 twilightBlue = vec3(0.16, 0.24, 0.42);
+  vec3 col = duskBand;
+  if (realSunOn > 0.5) {
+    col = mix(col, col * vec3(1.06, 0.86, 0.72) + duskTint * 0.07, graze * 0.42);
+    col = mix(col, mix(col, twilightBlue, 0.22), deepTwilight * 0.55);
+  }
   if (realSunOn < 0.5) col = day * (0.42 + 0.7 * clamp(dot(n, normalize(vec3(0.35, 0.55, 0.75))), 0.0, 1.0));
   if (reliefOn > 0.5) {
     float hill = clamp(dot(n, normalize(sunDir + vec3(0.15, 0.35, 0.2))) * 0.65 + 0.45, 0.35, 1.25);
     col *= hill;
   }
   float rim = pow(1.0 - max(dot(vViewN, vec3(0.0,0.0,1.0)), 0.0), 2.6);
-  col += vec3(0.30, 0.55, 1.0) * rim * (0.12 + 0.45 * dayMix);
+  col += vec3(0.30, 0.55, 1.0) * rim * (0.10 + 0.42 * dayMix);
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
 }`;
 
-const atmoVert = `varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);} `;
-const atmoFrag = `varying vec3 vN; void main(){ float i = pow(0.68 - dot(vN, vec3(0.0,0.0,1.0)), 3.2); gl_FragColor = vec4(0.32, 0.62, 1.0, 1.0) * i * 1.25; }`;
+const atmoVert = `
+varying vec3 vN; varying vec3 vWorldN;
+void main(){
+  vN = normalize(normalMatrix * normal);
+  vWorldN = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);
+}`;
+const atmoFrag = `
+uniform vec3 sunDirWorld; uniform float realSunOn;
+varying vec3 vN; varying vec3 vWorldN;
+void main(){
+  float fresnel = pow(0.68 - dot(vN, vec3(0.0,0.0,1.0)), 3.2);
+  float sunLit = dot(normalize(vWorldN), normalize(sunDirWorld));
+  float dayLimb = realSunOn > 0.5 ? smoothstep(-0.28, 0.38, sunLit) : 1.0;
+  float dusk = realSunOn > 0.5 ? exp(-pow(sunLit / 0.20, 2.0)) : 0.0;
+  vec3 sunColor = vec3(0.52, 0.76, 1.0);
+  vec3 nightColor = vec3(0.07, 0.12, 0.24);
+  vec3 duskColor = vec3(0.78, 0.46, 0.32);
+  vec3 col = mix(nightColor, sunColor, dayLimb);
+  col = mix(col, duskColor, dusk * 0.48);
+  float intensity = fresnel * (0.16 + 1.02 * dayLimb + 0.20 * dusk);
+  gl_FragColor = vec4(col, 1.0) * intensity;
+}`;
+
+const cloudVert = `
+varying vec2 vUv; varying vec3 vObjN;
+void main(){
+  vUv = uv;
+  vObjN = normalize(normal);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);
+}`;
+const cloudFrag = `
+uniform sampler2D map; uniform float opacity; uniform vec3 sunDir; uniform float realSunOn;
+varying vec2 vUv; varying vec3 vObjN;
+void main(){
+  vec4 tex = texture2D(map, vUv);
+  if (tex.a < 0.012) discard;
+  vec3 n = normalize(vObjN);
+  float c = dot(n, normalize(sunDir));
+  float dayMix = realSunOn > 0.5 ? smoothstep(-0.22, 0.32, c) : 1.0;
+  float graze = realSunOn > 0.5 ? exp(-pow(c / 0.16, 2.0)) : 0.0;
+  vec3 dayCloud = tex.rgb;
+  vec3 nightCloud = tex.rgb * vec3(0.20, 0.24, 0.34);
+  vec3 duskCloud = tex.rgb * vec3(1.04, 0.80, 0.64);
+  vec3 col = mix(nightCloud, dayCloud, dayMix);
+  col = mix(col, duskCloud, graze * 0.38);
+  float a = tex.a * opacity * mix(0.42, 1.0, dayMix);
+  gl_FragColor = vec4(col, a);
+  #include <colorspace_fragment>
+}`;
 
 function disposeObject(obj) {
   obj.traverse((o) => {
@@ -122,7 +182,7 @@ export default function Globe({
   exaggeration = 18,
   bathymetry = true,
   satGroups,
-  cloudOpacity = 0.72,
+  cloudOpacity = 0.52,
   regionalCenter = DEFAULT_REGIONAL,
   rideNorad = null,
   apiRef,
@@ -201,9 +261,14 @@ export default function Globe({
       uniforms, vertexShader: earthVert, fragmentShader: earthFrag,
     }));
     earthGroup.add(earth);
+    const atmoUniforms = {
+      sunDirWorld: { value: new THREE.Vector3(1, 0, 0) },
+      realSunOn: { value: 1 },
+    };
     const atmo = new THREE.Mesh(
       new THREE.SphereGeometry(1.12, 64, 48),
       new THREE.ShaderMaterial({
+        uniforms: atmoUniforms,
         vertexShader: atmoVert, fragmentShader: atmoFrag, side: THREE.BackSide,
         blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
       }),
@@ -249,8 +314,21 @@ export default function Globe({
     const swathRoot = new THREE.Group();
     earthGroup.add(swathRoot);
 
-    const cloudMat = new THREE.MeshBasicMaterial({
-      transparent: true, depthWrite: false, opacity: 0.72, side: THREE.FrontSide,
+    const blankCloud = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
+    blankCloud.needsUpdate = true;
+    const cloudUniforms = {
+      map: { value: blankCloud },
+      opacity: { value: 0.52 },
+      sunDir: uniforms.sunDir,
+      realSunOn: uniforms.realSunOn,
+    };
+    const cloudMat = new THREE.ShaderMaterial({
+      uniforms: cloudUniforms,
+      vertexShader: cloudVert,
+      fragmentShader: cloudFrag,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide,
     });
     const cloudShell = new THREE.Mesh(new THREE.SphereGeometry(1.03, mobile ? 64 : 96, mobile ? 40 : 64), cloudMat);
     cloudShell.name = 'clouds';
@@ -427,7 +505,8 @@ export default function Globe({
       const r = shellRadii();
       cloudShell.scale.setScalar(r.clouds / 1.03);
       auroraShell.scale.setScalar(r.aurora / 1.045);
-      cloudMat.opacity = Math.max(0.05, Math.min(1, Number(propsRef.current.cloudOpacity) || 0.72));
+      cloudUniforms.opacity.value = Math.max(0.05, Math.min(1, Number(propsRef.current.cloudOpacity) || 0.52));
+      cloudUniforms.realSunOn.value = propsRef.current.layers?.realSun === false ? 0 : 1;
     };
 
     const buildEonet = () => {
@@ -986,12 +1065,17 @@ export default function Globe({
       const goesOk = GOES_SATS.filter((s) => goesImages[s.id]?.ok);
       try {
         const composed = await composeCloudWeatherCanvas({ mobile, rainviewer, goesImages });
-        if (cloudMat.map) cloudMat.map.dispose();
+        if (cloudUniforms.map.value && cloudUniforms.map.value !== blankCloud) cloudUniforms.map.value.dispose();
         const texCloud = new THREE.CanvasTexture(composed.canvas);
         texCloud.colorSpace = THREE.SRGBColorSpace;
         texCloud.wrapS = THREE.RepeatWrapping;
+        texCloud.wrapT = THREE.ClampToEdgeWrapping;
+        texCloud.magFilter = THREE.LinearFilter;
+        texCloud.minFilter = THREE.LinearFilter;
+        texCloud.generateMipmaps = false;
+        texCloud.anisotropy = Math.min(8, aniso);
         texCloud.needsUpdate = true;
-        cloudMat.map = texCloud;
+        cloudUniforms.map.value = texCloud;
         cloudMat.needsUpdate = true;
         const radarTime = rainviewer.radar?.iso || null;
         const goesTime = goesOk.map((s) => goesImages[s.id].observedAt).filter(Boolean).sort().at(-1) || null;
@@ -1018,7 +1102,8 @@ export default function Globe({
         state.cloudsLoadedAt = Date.now();
       } catch (err) {
         cloudShell.visible = false;
-        if (cloudMat.map) { cloudMat.map.dispose(); cloudMat.map = null; }
+        if (cloudUniforms.map.value && cloudUniforms.map.value !== blankCloud) cloudUniforms.map.value.dispose();
+        cloudUniforms.map.value = blankCloud;
         state.feed.clouds = {
           status: 'unavailable',
           fetchedAt: new Date().toISOString(),
@@ -1097,7 +1182,7 @@ export default function Globe({
         cloudShell.visible = false;
       } else {
         if (!state.cloudsLoadedAt || Date.now() - state.cloudsLoadedAt > 10 * 60 * 1000) await loadClouds();
-        cloudShell.visible = !!cloudMat.map && state.feed.clouds.status !== 'unavailable';
+        cloudShell.visible = cloudUniforms.map.value !== blankCloud && state.feed.clouds.status !== 'unavailable';
       }
       if (!L.aurora) {
         auroraShell.visible = false;
@@ -1622,7 +1707,11 @@ export default function Globe({
         if (staleMil || staleReg || staleLaunch) syncPhase3Feeds().catch(() => {});
         if (L.esri) syncEsri().catch(() => {});
         uniforms.realSunOn.value = L.realSun === false ? 0 : 1;
+        atmoUniforms.realSunOn.value = uniforms.realSunOn.value;
       }
+      earthGroup.updateMatrixWorld();
+      atmoUniforms.sunDirWorld.value.copy(uniforms.sunDir.value).transformDirection(earthGroup.matrixWorld);
+      atmoUniforms.realSunOn.value = uniforms.realSunOn.value;
       applyRideCamera();
       if (!state.riding) controls.update();
       renderer.render(scene, camera);
@@ -1646,7 +1735,8 @@ export default function Globe({
       atmo.geometry.dispose();
       atmo.material.dispose();
       cloudShell.geometry.dispose();
-      cloudMat.map?.dispose?.();
+      if (cloudUniforms.map.value && cloudUniforms.map.value !== blankCloud) cloudUniforms.map.value.dispose();
+      blankCloud.dispose();
       cloudMat.dispose();
       auroraShell.geometry.dispose();
       auroraMat.map?.dispose?.();

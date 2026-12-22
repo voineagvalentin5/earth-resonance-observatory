@@ -29,7 +29,7 @@ export default function EarthResonanceView() {
   const [exaggeration, setExaggeration] = useState(24);
   const [bathymetry, setBathymetry] = useState(true);
   const [satGroups, setSatGroups] = useState(() => Object.fromEntries(SAT_GROUPS.map((g) => [g.id, g.defaultOn])));
-  const [cloudOpacity, setCloudOpacity] = useState(0.72);
+  const [cloudOpacity, setCloudOpacity] = useState(0.52);
   const [regionalCenter, setRegionalCenter] = useState(DEFAULT_REGIONAL);
   const [status, setStatus] = useState(null);
   const [inspect, setInspect] = useState(null);
@@ -158,6 +158,15 @@ export default function EarthResonanceView() {
         onClick={() => setPanelOpen((v) => !v)}
       >
         {panelOpen ? 'Hide layers' : 'True Earth layers'}
+      </button>
+      <button
+        type="button"
+        className={`earth-tool-btn ${layers.clouds ? 'is-on' : ''}`}
+        aria-pressed={!!layers.clouds}
+        aria-label={layers.clouds ? 'Turn Live Cloud Cover off' : 'Turn Live Cloud Cover on'}
+        onClick={() => setLayers((prev) => ({ ...prev, clouds: !prev.clouds }))}
+      >
+        {layers.clouds ? 'Cloud Cover on' : 'Cloud Cover off'}
       </button>
       {hudMode !== 'minimal' ? (
         <button

@@ -475,7 +475,7 @@ export default function TrueEarthControls({
                     </>
                   ) : null}
                   {layer.id === 'clouds' && cloudsDown ? (
-                    <p className="te-meta te-meta--bad">Live clouds / radar unavailable. No cloud shell is drawn.</p>
+                    <p className="te-meta te-meta--bad">Live Cloud Cover unavailable. No cloud shell is drawn.</p>
                   ) : null}
                   {layer.id === 'aurora' && aurora?.status === 'live' ? (
                     <p className="te-meta">
@@ -534,7 +534,7 @@ export default function TrueEarthControls({
 
           {layers.clouds ? (
             <label className="te-slider">
-              <span>Cloud / weather opacity <em>{Math.round((Number(cloudOpacity) || 0) * 100)}%</em></span>
+              <span>Cloud Cover opacity <em>{Math.round((Number(cloudOpacity) || 0) * 100)}%</em></span>
               <input
                 type="range"
                 min="0.1"
