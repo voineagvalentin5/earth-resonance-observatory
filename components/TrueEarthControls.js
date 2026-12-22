@@ -28,6 +28,45 @@ function InspectBody({ inspect }) {
       </>
     );
   }
+  if (inspect.kind === 'eonet' && inspect.event) {
+    const ev = inspect.event;
+    const t = ev.date ? new Date(ev.date) : null;
+    return (
+      <>
+        <b>{ev.title}</b>
+        <Badge mode="live" />
+        <dl>
+          <div><dt>Category</dt><dd>{ev.category}</dd></div>
+          <div><dt>Latest</dt><dd>{t ? formatUtc(t, { seconds: false }) : '—'}</dd></div>
+          <div><dt>Detroit</dt><dd>{t ? formatDetroit(t, { seconds: false }) : '—'}</dd></div>
+          <div><dt>Lat / lon</dt><dd>{ev.lat.toFixed(2)}°, {ev.lon.toFixed(2)}°</dd></div>
+          {ev.magnitudeValue != null ? (
+            <div><dt>Magnitude</dt><dd>{ev.magnitudeValue}{ev.magnitudeUnit ? ` ${ev.magnitudeUnit}` : ''}</dd></div>
+          ) : null}
+        </dl>
+        <small>
+          Live · NASA EONET
+          {ev.link ? <> · <a href={ev.link} target="_blank" rel="noreferrer">EONET event</a></> : null}
+          {ev.sourceUrl ? <> · <a href={ev.sourceUrl} target="_blank" rel="noreferrer">{ev.sourceId || 'Source'}</a></> : null}
+        </small>
+      </>
+    );
+  }
+  if (inspect.kind === 'aurora' && inspect.aurora) {
+    return (
+      <>
+        <b>OVATION aurora oval</b>
+        <Badge mode="live" />
+        <dl>
+          <div><dt>Probability</dt><dd>{inspect.aurora.probability.toFixed(1)}%</dd></div>
+          <div><dt>Observation</dt><dd>{inspect.aurora.observationTime ? formatUtc(inspect.aurora.observationTime, { seconds: false }) : '—'}</dd></div>
+          <div><dt>Forecast</dt><dd>{inspect.aurora.forecastTime ? formatUtc(inspect.aurora.forecastTime, { seconds: false }) : '—'}</dd></div>
+          <div><dt>Lat / lon</dt><dd>{inspect.lat.toFixed(2)}°, {inspect.lon.toFixed(2)}°</dd></div>
+        </dl>
+        <small>Live · NOAA SWPC OVATION · observation and forecast times from the grid file</small>
+      </>
+    );
+  }
   if (inspect.kind === 'earthquake' && inspect.quake) {
     const t = inspect.quake.time ? new Date(inspect.quake.time) : null;
     return (
@@ -141,6 +180,7 @@ function InspectBody({ inspect }) {
       <dl>
         <div><dt>Lat / lon</dt><dd>{inspect.lat?.toFixed(2)}°, {inspect.lon?.toFixed(2)}°</dd></div>
         <div><dt>ETOPO 2022</dt><dd>{formatElev(inspect.elevationM)}</dd></div>
+        {inspect.aurora ? <div><dt>Aurora</dt><dd>{inspect.aurora.probability.toFixed(1)}%</dd></div> : null}
       </dl>
       <small>Observed · ETOPO 2022 · 0.5° point sample, not a survey-grade elevation.</small>
     </>
@@ -151,6 +191,16 @@ export function hoverSummary(hit) {
   if (!hit) return null;
   if (hit.kind === 'satellite') {
     return { title: hit.name, lines: [`${hit.group} · NORAD ${hit.norad}`, Number.isFinite(hit.altKm) ? `${hit.altKm.toFixed(0)} km` : 'Altitude unavailable'] };
+  }
+  if (hit.kind === 'eonet' && hit.event) {
+    const when = hit.event.date ? formatUtc(hit.event.date, { seconds: false }) : 'Date unavailable';
+    return { title: hit.event.title, lines: [hit.event.category, when, 'Live · NASA EONET'] };
+  }
+  if (hit.kind === 'aurora' && hit.aurora) {
+    return {
+      title: 'OVATION aurora',
+      lines: [`${hit.aurora.probability.toFixed(1)}% probability`, hit.aurora.observationTime ? formatUtc(hit.aurora.observationTime, { seconds: false }) : 'Observation time unavailable', 'Live · NOAA SWPC'],
+    };
   }
   if (hit.kind === 'earthquake' && hit.quake) {
     return { title: `M${hit.quake.mag.toFixed(1)} · ${hit.quake.place}`, lines: [`Depth ${hit.quake.depthKm.toFixed(1)} km`, 'Live USGS'] };
@@ -164,9 +214,11 @@ export function hoverSummary(hit) {
   if (hit.kind === 'oscar' && hit.flow) return { title: 'OSCAR current', lines: [`${hit.flow.speed.toFixed(2)} m/s`, 'Observed · 2008–2017 mean'] };
   if (hit.kind === 'current' && hit.current) return { title: hit.current.name, lines: ['Schematic current'] };
   if (hit.kind === 'wind' && hit.zone) return { title: hit.zone.name, lines: [hit.zone.cell, 'Schematic'] };
+  const lines = [`${hit.lat?.toFixed(2)}°, ${hit.lon?.toFixed(2)}°`, formatElev(hit.elevationM), 'Observed · ETOPO 2022'];
+  if (hit.aurora) lines.splice(2, 0, `Aurora ${hit.aurora.probability.toFixed(1)}% · Live OVATION`);
   return {
     title: hit.elevationM != null && hit.elevationM < 0 ? 'Ocean depth' : 'Land elevation',
-    lines: [`${hit.lat?.toFixed(2)}°, ${hit.lon?.toFixed(2)}°`, formatElev(hit.elevationM), 'Observed · ETOPO 2022'],
+    lines,
   };
 }
 
@@ -180,6 +232,8 @@ export default function TrueEarthControls({
   onBathymetry,
   satGroups,
   onSatGroup,
+  cloudOpacity,
+  onCloudOpacity,
   status,
   inspect,
   onClearInspect,
@@ -188,7 +242,13 @@ export default function TrueEarthControls({
   const usgsDown = layers.earthquakes && status?.usgs?.status === 'unavailable';
   const satsDown = layers.satellites && status?.celestrak?.status === 'unavailable';
   const etopoDown = layers.relief && status?.etopo?.status === 'unavailable';
+  const cloudsDown = layers.clouds && status?.clouds?.status === 'unavailable';
+  const auroraDown = layers.aurora && status?.aurora?.status === 'unavailable';
+  const eonetDown = layers.eonet && status?.eonet?.status === 'unavailable';
   const tip = hoverSummary(hover);
+  const clouds = status?.clouds;
+  const aurora = status?.aurora;
+  const eonet = status?.eonet;
 
   return (
     <div className={`te-shell ${open ? 'is-open' : ''}`}>
@@ -196,7 +256,7 @@ export default function TrueEarthControls({
         <div className="te-panel" id="true-earth-panel">
           <header className="te-head">
             <b>True Earth Live</b>
-            <small>Phase 1 preview · drag to rotate · pinch or wheel to zoom</small>
+            <small>Phase 2 preview · drag to rotate · pinch or wheel to zoom</small>
           </header>
 
           <label className="te-slider">
@@ -226,7 +286,10 @@ export default function TrueEarthControls({
             {LAYER_CATALOG.map((layer) => {
               const unavailable = (layer.id === 'earthquakes' && usgsDown)
                 || (layer.id === 'satellites' && satsDown)
-                || (layer.id === 'relief' && etopoDown);
+                || (layer.id === 'relief' && etopoDown)
+                || (layer.id === 'clouds' && cloudsDown)
+                || (layer.id === 'aurora' && auroraDown)
+                || (layer.id === 'eonet' && eonetDown);
               return (
                 <li key={layer.id}>
                   <label className="te-check">
@@ -251,10 +314,80 @@ export default function TrueEarthControls({
                   {layer.id === 'satellites' && satsDown ? (
                     <p className="te-meta te-meta--bad">CelesTrak unreachable. No satellite positions are invented.</p>
                   ) : null}
+                  {layer.id === 'clouds' && clouds?.status && clouds.status !== 'unavailable' && clouds.status !== 'loading' ? (
+                    <>
+                      <p className="te-meta">
+                        {clouds.radarTime ? `RainViewer radar ${formatUtc(clouds.radarTime, { seconds: false })} · ${formatDetroit(clouds.radarTime, { seconds: false })}` : 'RainViewer radar unavailable'}
+                      </p>
+                      <p className="te-meta">
+                        {clouds.goesTime ? `GOES GeoColor ${formatUtc(clouds.goesTime, { seconds: false })} · ${formatDetroit(clouds.goesTime, { seconds: false })}` : 'GOES GeoColor unavailable'}
+                      </p>
+                      {!clouds.infraredAvailable ? (
+                        <p className="te-meta">RainViewer satellite infrared frames are empty in the live JSON, so infrared tiles are not drawn.</p>
+                      ) : null}
+                      <p className="te-meta">
+                        Weather data by <a href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">RainViewer</a>
+                        {' · '}
+                        GOES imagery NOAA STAR
+                      </p>
+                    </>
+                  ) : null}
+                  {layer.id === 'clouds' && cloudsDown ? (
+                    <p className="te-meta te-meta--bad">Live clouds / radar unavailable. No cloud shell is drawn.</p>
+                  ) : null}
+                  {layer.id === 'aurora' && aurora?.status === 'live' ? (
+                    <p className="te-meta">
+                      OVATION peak {Number(aurora.maxIntensity).toFixed(0)}
+                      {aurora.observationTime ? ` · obs ${formatUtc(aurora.observationTime, { seconds: false })}` : ''}
+                      {aurora.forecastTime ? ` · forecast ${formatUtc(aurora.forecastTime, { seconds: false })}` : ''}
+                    </p>
+                  ) : null}
+                  {layer.id === 'aurora' && auroraDown ? (
+                    <p className="te-meta te-meta--bad">OVATION grid unavailable. No aurora oval is drawn.</p>
+                  ) : null}
+                  {layer.id === 'eonet' && eonet?.status === 'live' ? (
+                    <p className="te-meta">NASA EONET · {eonet.count} open events · fetched {eonet.fetchedAt}</p>
+                  ) : null}
+                  {layer.id === 'eonet' && eonetDown ? (
+                    <p className="te-meta te-meta--bad">NASA EONET unavailable. No event markers are drawn.</p>
+                  ) : null}
                 </li>
               );
             })}
           </ul>
+
+          {layers.clouds ? (
+            <label className="te-slider">
+              <span>Cloud / weather opacity <em>{Math.round((Number(cloudOpacity) || 0) * 100)}%</em></span>
+              <input
+                type="range"
+                min="0.1"
+                max="1"
+                step="0.02"
+                value={cloudOpacity}
+                onChange={(e) => onCloudOpacity(Number(e.target.value))}
+                aria-label="Live cloud and weather opacity"
+              />
+            </label>
+          ) : null}
+
+          {layers.clouds && clouds?.goes?.length ? (
+            <div className="te-goes">
+              <b>GOES GeoColor quick view</b>
+              <div className="te-goes__row">
+                {clouds.goes.map((sat) => (
+                  <figure key={sat.id}>
+                    {sat.ok ? (
+                      <img src={sat.preview} alt={`${sat.title} latest`} width="120" height="120" />
+                    ) : (
+                      <span className="te-goes__off">Unavailable</span>
+                    )}
+                    <figcaption>{sat.title}{sat.observedAt ? ` · ${formatUtc(sat.observedAt, { seconds: false })}` : ''}</figcaption>
+                  </figure>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {layers.satellites ? (
             <fieldset className="te-sats">

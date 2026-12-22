@@ -12,6 +12,10 @@ import { CURRENTS, PLATE_COLORS } from '../lib/true-earth/currents';
 import {
   nearestPlate, nearestRiver, nearestLake, nearestCurrent, oscarAt, windZone, formatElev,
 } from '../lib/true-earth/pick';
+import {
+  fetchRainViewerMaps, fetchGoesImage, fetchOvationGrid, fetchEonetEvents, sampleOvation, GOES_SATS,
+} from '../lib/true-earth/phase2-feeds';
+import { composeCloudWeatherCanvas, composeAuroraCanvas } from '../lib/true-earth/compose';
 
 function lonLatToVec(lat, lon, r = 1) {
   const [x, y, z] = latLonToXYZ(lat, lon, r);
@@ -110,13 +114,18 @@ export default function Globe({
   exaggeration = 18,
   bathymetry = true,
   satGroups,
+  cloudOpacity = 0.72,
   onInspect,
   onHover,
   onStatus,
 }) {
   const hostRef = useRef(null);
-  const propsRef = useRef({ layers, exaggeration, bathymetry, satGroups, onInspect, onHover, onStatus, onReady });
-  propsRef.current = { layers, exaggeration, bathymetry, satGroups, onInspect, onHover, onStatus, onReady };
+  const propsRef = useRef({
+    layers, exaggeration, bathymetry, satGroups, cloudOpacity, onInspect, onHover, onStatus, onReady,
+  });
+  propsRef.current = {
+    layers, exaggeration, bathymetry, satGroups, cloudOpacity, onInspect, onHover, onStatus, onReady,
+  };
 
   useEffect(() => {
     const host = hostRef.current;
@@ -218,6 +227,24 @@ export default function Globe({
     const satRoot = new THREE.Group();
     earthGroup.add(satRoot);
 
+    const cloudMat = new THREE.MeshBasicMaterial({
+      transparent: true, depthWrite: false, opacity: 0.72, side: THREE.FrontSide,
+    });
+    const cloudShell = new THREE.Mesh(new THREE.SphereGeometry(1.03, mobile ? 64 : 96, mobile ? 40 : 64), cloudMat);
+    cloudShell.name = 'clouds';
+    cloudShell.visible = false;
+    cloudShell.renderOrder = 4;
+    earthGroup.add(cloudShell);
+
+    const auroraMat = new THREE.MeshBasicMaterial({
+      transparent: true, depthWrite: false, opacity: 0.92, blending: THREE.AdditiveBlending, side: THREE.FrontSide,
+    });
+    const auroraShell = new THREE.Mesh(new THREE.SphereGeometry(1.045, mobile ? 64 : 96, mobile ? 40 : 64), auroraMat);
+    auroraShell.name = 'aurora';
+    auroraShell.visible = false;
+    auroraShell.renderOrder = 5;
+    earthGroup.add(auroraShell);
+
     const state = {
       etopo: null,
       oscar: null,
@@ -232,10 +259,18 @@ export default function Globe({
       lastBathy: null,
       lastRelief: null,
       layersBuilt: {},
+      ovation: null,
+      eonet: null,
+      cloudsLoadedAt: 0,
+      ovationLoadedAt: 0,
+      eonetLoadedAt: 0,
       feed: {
         usgs: { status: 'loading' },
         celestrak: { status: 'loading' },
         etopo: { status: 'loading' },
+        clouds: { status: 'idle' },
+        aurora: { status: 'idle' },
+        eonet: { status: 'idle' },
       },
     };
 
@@ -244,6 +279,7 @@ export default function Globe({
         ...state.feed,
         satCount: state.sats.length,
         quakeCount: state.usgs?.ok ? state.usgs.events.length : null,
+        eonetCount: state.eonet?.ok ? state.eonet.events.length : null,
       });
     };
 
@@ -337,6 +373,42 @@ export default function Globe({
         group.add(lineFromLatLon(densify(river[3], 1.1), radiusFn, 0x6fc4ff));
       }
       overlay.add(group);
+    };
+
+    const shellRadii = () => {
+      const reliefOn = !!propsRef.current.layers?.relief;
+      const exag = reliefOn ? Number(propsRef.current.exaggeration) || 0 : 0;
+      const maxLift = exag > 0 ? (8849 / 1000) * (exag / 6371.0088) : 0;
+      return { clouds: 1.018 + maxLift + 0.014, aurora: 1.032 + maxLift + 0.02 };
+    };
+
+    const applyShellScale = () => {
+      const r = shellRadii();
+      cloudShell.scale.setScalar(r.clouds / 1.03);
+      auroraShell.scale.setScalar(r.aurora / 1.045);
+      cloudMat.opacity = Math.max(0.05, Math.min(1, Number(propsRef.current.cloudOpacity) || 0.72));
+    };
+
+    const buildEonet = () => {
+      clearNamed('eonet');
+      const events = state.eonet?.ok ? state.eonet.events : [];
+      if (!events.length) return;
+      const pos = new Float32Array(events.length * 3);
+      const col = new Float32Array(events.length * 3);
+      const c = new THREE.Color();
+      events.forEach((e, i) => {
+        pos.set(latLonToXYZ(e.lat, e.lon, radiusFn(e.lat, e.lon) + 0.004), i * 3);
+        c.set(e.color || '#ff6b3c');
+        col.set([c.r, c.g, c.b], i * 3);
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const pts = new THREE.Points(g, new THREE.PointsMaterial({
+        map: sprite, size: mobile ? 11 : 12, sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false, alphaTest: 0.15,
+      }));
+      pts.name = 'eonet';
+      overlay.add(pts);
     };
 
     const buildQuakes = () => {
@@ -541,9 +613,182 @@ export default function Globe({
         if (!state.oscar) state.oscar = await loadGrid('/true-earth/ocean', 'oscar_2008_2017_mean_1deg');
       }, buildOscar);
       await need('winds', 'winds', async () => {}, buildWinds);
+      await need('eonet', 'eonet', async () => {
+        if (!state.eonet) await loadEonet();
+      }, buildEonet);
 
       if (L.satellites) await ensureSatellites();
       else satRoot.visible = false;
+
+      await syncPhase2Shells();
+    };
+
+    const loadEonet = async () => {
+      if (state.eonetPromise) return state.eonetPromise;
+      state.eonetPromise = (async () => {
+        state.eonet = await fetchEonetEvents();
+        state.eonetLoadedAt = Date.now();
+        state.feed.eonet = state.eonet.ok
+          ? {
+            status: 'live',
+            fetchedAt: state.eonet.fetchedAt,
+            count: state.eonet.events.length,
+            source: state.eonet.source,
+          }
+          : {
+            status: 'unavailable',
+            fetchedAt: state.eonet.fetchedAt,
+            error: state.eonet.error,
+            source: state.eonet.source,
+          };
+        report();
+      })();
+      try { await state.eonetPromise; } finally { state.eonetPromise = null; }
+    };
+
+    const loadClouds = async () => {
+      if (state.cloudsPromise) return state.cloudsPromise;
+      state.cloudsPromise = loadCloudsNow();
+      try { await state.cloudsPromise; } finally { state.cloudsPromise = null; }
+    };
+
+    const loadCloudsNow = async () => {
+      state.feed.clouds = { status: 'loading' };
+      report();
+      const rainviewer = await fetchRainViewerMaps();
+      const goesImages = {};
+      await Promise.all(GOES_SATS.map(async (sat) => {
+        goesImages[sat.id] = await fetchGoesImage(sat, mobile);
+      }));
+      const goesOk = GOES_SATS.filter((s) => goesImages[s.id]?.ok);
+      try {
+        const composed = await composeCloudWeatherCanvas({ mobile, rainviewer, goesImages });
+        if (cloudMat.map) cloudMat.map.dispose();
+        const texCloud = new THREE.CanvasTexture(composed.canvas);
+        texCloud.colorSpace = THREE.SRGBColorSpace;
+        texCloud.wrapS = THREE.RepeatWrapping;
+        texCloud.needsUpdate = true;
+        cloudMat.map = texCloud;
+        cloudMat.needsUpdate = true;
+        const radarTime = rainviewer.radar?.iso || null;
+        const goesTime = goesOk.map((s) => goesImages[s.id].observedAt).filter(Boolean).sort().at(-1) || null;
+        const partial = !rainviewer.ok || goesOk.length < GOES_SATS.length;
+        state.feed.clouds = {
+          status: partial ? 'partial' : 'live',
+          fetchedAt: new Date().toISOString(),
+          rainviewer,
+          goes: GOES_SATS.map((s) => ({
+            id: s.id,
+            title: s.title,
+            ok: !!goesImages[s.id]?.ok,
+            observedAt: goesImages[s.id]?.observedAt || null,
+            preview: s.preview,
+            error: goesImages[s.id]?.error || null,
+          })),
+          radarTime,
+          goesTime,
+          infraredAvailable: !!rainviewer.infraredAvailable,
+          radarOk: composed.radarOk,
+          goesOk: composed.goesOk,
+          source: 'NOAA GOES GeoColor + RainViewer radar',
+        };
+        state.cloudsLoadedAt = Date.now();
+      } catch (err) {
+        cloudShell.visible = false;
+        if (cloudMat.map) { cloudMat.map.dispose(); cloudMat.map = null; }
+        state.feed.clouds = {
+          status: 'unavailable',
+          fetchedAt: new Date().toISOString(),
+          rainviewer,
+          goes: GOES_SATS.map((s) => ({
+            id: s.id,
+            title: s.title,
+            ok: !!goesImages[s.id]?.ok,
+            observedAt: goesImages[s.id]?.observedAt || null,
+            preview: s.preview,
+            error: goesImages[s.id]?.error || null,
+          })),
+          error: err?.message || 'Live clouds unavailable',
+          source: 'NOAA GOES GeoColor + RainViewer radar',
+        };
+      }
+      report();
+    };
+
+    const loadAurora = async () => {
+      if (state.auroraPromise) return state.auroraPromise;
+      state.auroraPromise = loadAuroraNow();
+      try { await state.auroraPromise; } finally { state.auroraPromise = null; }
+    };
+
+    const loadAuroraNow = async () => {
+      state.feed.aurora = { status: 'loading' };
+      report();
+      state.ovation = await fetchOvationGrid();
+      state.ovationLoadedAt = Date.now();
+      if (!state.ovation.ok) {
+        auroraShell.visible = false;
+        if (auroraMat.map) { auroraMat.map.dispose(); auroraMat.map = null; }
+        state.feed.aurora = {
+          status: 'unavailable',
+          fetchedAt: state.ovation.fetchedAt,
+          error: state.ovation.error,
+          source: state.ovation.source,
+        };
+        report();
+        return;
+      }
+      try {
+        const canvas = composeAuroraCanvas(state.ovation);
+        if (auroraMat.map) auroraMat.map.dispose();
+        const texA = new THREE.CanvasTexture(canvas);
+        texA.colorSpace = THREE.SRGBColorSpace;
+        texA.wrapS = THREE.RepeatWrapping;
+        texA.needsUpdate = true;
+        auroraMat.map = texA;
+        auroraMat.needsUpdate = true;
+        state.feed.aurora = {
+          status: 'live',
+          fetchedAt: state.ovation.fetchedAt,
+          observationTime: state.ovation.observationTime,
+          forecastTime: state.ovation.forecastTime,
+          maxIntensity: state.ovation.maxIntensity,
+          source: state.ovation.source,
+        };
+      } catch (err) {
+        auroraShell.visible = false;
+        state.feed.aurora = {
+          status: 'unavailable',
+          fetchedAt: state.ovation.fetchedAt,
+          error: err?.message || 'OVATION texture failed',
+          source: state.ovation.source,
+        };
+      }
+      report();
+    };
+
+    const syncPhase2Shells = async () => {
+      const L = propsRef.current.layers || {};
+      applyShellScale();
+      if (!L.clouds) {
+        cloudShell.visible = false;
+      } else {
+        if (!state.cloudsLoadedAt || Date.now() - state.cloudsLoadedAt > 10 * 60 * 1000) await loadClouds();
+        cloudShell.visible = !!cloudMat.map && state.feed.clouds.status !== 'unavailable';
+      }
+      if (!L.aurora) {
+        auroraShell.visible = false;
+      } else {
+        if (!state.ovationLoadedAt || Date.now() - state.ovationLoadedAt > 5 * 60 * 1000) await loadAurora();
+        auroraShell.visible = !!auroraMat.map && state.feed.aurora.status === 'live';
+      }
+      if (L.eonet && state.eonetLoadedAt && Date.now() - state.eonetLoadedAt > 5 * 60 * 1000) {
+        await loadEonet();
+        state.layersBuilt.eonet = false;
+        clearNamed('eonet');
+        buildEonet();
+        state.layersBuilt.eonet = true;
+      }
     };
 
     const ensureSatellites = async () => {
@@ -676,6 +921,10 @@ export default function Globe({
         const satHit = nearestScreen(state.sats.filter((s) => s.ok), cx, cy, rect, (s) => [s.x, s.y, s.z]);
         if (satHit) markerHits.push({ kind: 'satellite', ...satHit });
       }
+      if (L.eonet && state.eonet?.ok) {
+        const eonetHit = nearestScreen(state.eonet.events, cx, cy, rect, (e) => latLonToXYZ(e.lat, e.lon, radiusFn(e.lat, e.lon) + 0.004));
+        if (eonetHit) markerHits.push({ kind: 'eonet', ...eonetHit });
+      }
       if (L.earthquakes && state.usgs?.ok) {
         const quakeHit = nearestScreen(state.usgs.events, cx, cy, rect, (q) => latLonToXYZ(q.lat, q.lon, radiusFn(q.lat, q.lon)));
         if (quakeHit) markerHits.push({ kind: 'earthquake', ...quakeHit });
@@ -708,6 +957,30 @@ export default function Globe({
       if (!ll && !marker) return null;
       const elev = ll && state.etopo ? elevationAt(state.etopo, ll.lat, ll.lon) : null;
       const tol = kmTolerance();
+      const auroraPct = (L.aurora && state.ovation?.ok && ll)
+        ? sampleOvation(state.ovation, ll.lat, ll.lon)
+        : null;
+      const auroraInfo = (auroraPct != null && auroraPct >= 3) ? {
+        probability: auroraPct,
+        observationTime: state.ovation.observationTime,
+        forecastTime: state.ovation.forecastTime,
+        source: state.ovation.source,
+      } : null;
+      if (marker?.kind === 'eonet') {
+        const ev = marker.item;
+        return {
+          kind: 'eonet',
+          event: ev,
+          lat: ev.lat,
+          lon: ev.lon,
+          elevationM: elev,
+          badge: 'live',
+          source: 'NASA EONET',
+          fetchedAt: state.eonet.fetchedAt,
+          aurora: auroraInfo,
+          highlight: latLonToXYZ(ev.lat, ev.lon, radiusFn(ev.lat, ev.lon) + 0.004),
+        };
+      }
       if (marker?.kind === 'earthquake') {
         const q = marker.item;
         return {
@@ -719,6 +992,7 @@ export default function Globe({
           badge: 'live',
           source: state.usgs.source,
           fetchedAt: state.usgs.fetchedAt,
+          aurora: auroraInfo,
           highlight: latLonToXYZ(q.lat, q.lon, radiusFn(q.lat, q.lon)),
         };
       }
@@ -737,6 +1011,19 @@ export default function Globe({
         };
       }
       if (!ll) return null;
+      if (auroraInfo) {
+        return {
+          kind: 'aurora',
+          lat: ll.lat,
+          lon: ll.lon,
+          elevationM: elev,
+          aurora: auroraInfo,
+          badge: 'live',
+          source: state.ovation.source,
+          fetchedAt: state.ovation.fetchedAt,
+          highlight: latLonToXYZ(ll.lat, ll.lon, shellRadii().aurora),
+        };
+      }
       if (L.plates && state.plates) {
         const plate = nearestPlate(ll.lat, ll.lon, state.plates, tol);
         if (plate) {
@@ -872,10 +1159,18 @@ export default function Globe({
         syncLayers().catch(() => {});
       } else {
         applyDisplacement();
+        applyShellScale();
       }
       if (!reduce && !host.dataset.userOrbit) earthGroup.rotation.y = baseRot + ((now - t0) / 1000) * 0.035;
       if (L.winds && !reduce) stepWinds(dt);
       if (now - lastSat > 1000) { lastSat = now; updateSatellites(new Date()); }
+      if (now - (state._phase2Tick || 0) > 30000) {
+        state._phase2Tick = now;
+        const staleClouds = L.clouds && Date.now() - state.cloudsLoadedAt > 10 * 60 * 1000;
+        const staleAurora = L.aurora && Date.now() - state.ovationLoadedAt > 5 * 60 * 1000;
+        const staleEonet = L.eonet && Date.now() - state.eonetLoadedAt > 5 * 60 * 1000;
+        if (staleClouds || staleAurora || staleEonet) syncPhase2Shells().catch(() => {});
+      }
       controls.update();
       renderer.render(scene, camera);
     };
@@ -897,6 +1192,12 @@ export default function Globe({
       earth.material.dispose();
       atmo.geometry.dispose();
       atmo.material.dispose();
+      cloudShell.geometry.dispose();
+      cloudMat.map?.dispose?.();
+      cloudMat.dispose();
+      auroraShell.geometry.dispose();
+      auroraMat.map?.dispose?.();
+      auroraMat.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement);
     };

@@ -334,6 +334,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .te-badge--schematic { color: #1a1204; background: #C87600; }
 .te-badge--unavailable { color: #fff; background: #6f8798; }
 .te-meta--bad { color: var(--orange); }
+.te-panel a { color: #F2A900; }
+.te-goes { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--line); }
+.te-goes > b { display: block; color: #F2A900; font-size: 11px; margin-bottom: 6px; }
+.te-goes__row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.te-goes figure { margin: 0; }
+.te-goes img { display: block; width: 100%; height: auto; border-radius: 6px; background: #000; }
+.te-goes figcaption, .te-goes__off { display: block; margin-top: 4px; font-size: 9.5px; color: var(--muted); line-height: 1.3; }
+.te-goes__off { min-height: 72px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 6px; }
 .te-sats { margin: 10px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--line); }
 .te-sats legend { color: #F2A900; font-size: 11px; padding: 0; }
 .te-inspect {
@@ -647,7 +655,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .earth-panel { min-height: 0; }
   .earth-panel .space-field { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 30px 10px 26px; }
   .globe-wrap { position: relative; inset: auto; grid-column: 1 / -1; height: 420px; order: -1; }
-  .te-panel { top: 8px; width: min(250px, calc(100% - 16px)); max-height: 240px; }
+  .te-panel { top: 8px; width: min(250px, calc(100% - 16px)); max-height: min(280px, calc(100% - 56px)); }
   .te-inspect { right: 8px; bottom: 12px; left: 8px; width: auto; }
   .earth-toolbar { margin-left: 0; width: 100%; }
   .hud-mode-toggle { grid-column: 1 / -1; justify-self: start; }

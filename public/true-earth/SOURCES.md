@@ -13,4 +13,12 @@ These files are copied from Hive Academy Earth Atlas (`voineagvalentin5/hive-aca
 
 The live earthquake layer prefers the USGS M2.5+ past-day GeoJSON feed. If that feed cannot be reached, the layer reports unavailable and does not invent events. The bundled snapshot is not shown as live.
 
+Phase 2 live layers (browser-fetched, CORS `*`):
+
+| Layer | Source | Notes |
+| --- | --- | --- |
+| Clouds / weather | NOAA STAR GOES-19 East and GOES-18 West GeoColor; RainViewer radar tiles from `https://api.rainviewer.com/public/weather-maps.json` | RainViewer satellite infrared is discontinued on the free API (`satellite.infrared` is empty as of the 22 Dec 2026 check). Credit RainViewer with a link. |
+| Aurora oval | NOAA SWPC `ovation_aurora_latest.json` full grid | Observation and forecast timestamps come from the file. |
+| Earth events | NASA EONET v3 `api/v3/events?status=open` | JSON body; default Content-Type may be `application/rss+xml`. Filter: wildfires, severe storms, volcanoes, dust/haze, sea/lake ice. |
+
 ETOPO 0.5° point samples can miss narrow trenches and seamounts. The grid’s deepest value is 10,511 m; Challenger Deep is about 10,935 m.
