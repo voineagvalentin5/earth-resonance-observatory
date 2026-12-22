@@ -1,107 +1,906 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { subsolarPoint } from '../lib/sun';
+import { latLonToXYZ, xyzToLatLon, distanceKm } from '../lib/true-earth/coords';
+import {
+  loadGrid, elevationAt, displacedRadius, overlayRadius, buildBathymetryTextureData, sampleGrid,
+} from '../lib/true-earth/grids';
+import { fetchUsgsDay, fetchCelestrakGroup, SAT_GROUPS } from '../lib/true-earth/feeds';
+import { satrecFromGp, propagateGp, orbitTrack } from '../lib/true-earth/propagate';
+import { CURRENTS, PLATE_COLORS } from '../lib/true-earth/currents';
+import {
+  nearestPlate, nearestRiver, nearestLake, nearestCurrent, oscarAt, windZone, formatElev,
+} from '../lib/true-earth/pick';
 
-// Equirectangular texture on THREE.SphereGeometry: lon 0 faces +X, lon +90 faces -Z.
-function lonLatToVec(lat, lon) {
-  const r = Math.PI / 180;
-  return new THREE.Vector3(Math.cos(lat * r) * Math.cos(lon * r), Math.sin(lat * r), -Math.cos(lat * r) * Math.sin(lon * r));
+function lonLatToVec(lat, lon, r = 1) {
+  const [x, y, z] = latLonToXYZ(lat, lon, r);
+  return new THREE.Vector3(x, y, z);
 }
 
 const earthVert = `
-varying vec2 vUv; varying vec3 vObjN; varying vec3 vViewN;
-void main(){ vUv = uv; vObjN = normalize(normal); vViewN = normalize(normalMatrix * normal);
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
+varying vec2 vUv; varying vec3 vObjN; varying vec3 vViewN; varying vec3 vPos;
+void main(){
+  vUv = uv; vPos = position;
+  vObjN = normalize(normal);
+  vViewN = normalize(normalMatrix * normal);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);
+}`;
+
 const earthFrag = `
-uniform sampler2D dayMap; uniform sampler2D nightMap; uniform vec3 sunDir;
-varying vec2 vUv; varying vec3 vObjN; varying vec3 vViewN;
+uniform sampler2D dayMap; uniform sampler2D nightMap; uniform sampler2D bathyMap;
+uniform vec3 sunDir; uniform float imageryOn; uniform float bathyOn; uniform float reliefOn;
+varying vec2 vUv; varying vec3 vObjN; varying vec3 vViewN; varying vec3 vPos;
 void main(){
   vec3 day = texture2D(dayMap, vUv).rgb;
   vec3 night = texture2D(nightMap, vUv).rgb;
-  float c = dot(normalize(vObjN), normalize(sunDir));
+  if (imageryOn < 0.5) { day = vec3(0.04, 0.09, 0.16); night = vec3(0.01, 0.02, 0.04); }
+  float ocean = smoothstep(0.012, 0.002, day.r + day.g * 0.5 - day.b * 0.35);
+  if (bathyOn > 0.5) {
+    vec4 bt = texture2D(bathyMap, vUv);
+    day = mix(day, bt.rgb, bt.a * ocean);
+    night = mix(night, bt.rgb * 0.55, bt.a * ocean * 0.85);
+  }
+  vec3 n = normalize(vObjN);
+  float c = dot(n, normalize(sunDir));
   float dayMix = smoothstep(-0.08, 0.18, c);
   vec3 lit = day * (0.18 + 1.05 * clamp(c, 0.0, 1.0));
   vec3 dark = night * vec3(1.15, 1.05, 0.95) * 0.95;
   vec3 col = mix(dark, lit, dayMix);
+  if (reliefOn > 0.5) {
+    float hill = clamp(dot(n, normalize(sunDir + vec3(0.15, 0.35, 0.2))) * 0.65 + 0.45, 0.35, 1.25);
+    col *= hill;
+  }
   float rim = pow(1.0 - max(dot(vViewN, vec3(0.0,0.0,1.0)), 0.0), 2.6);
   col += vec3(0.30, 0.55, 1.0) * rim * (0.12 + 0.45 * dayMix);
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
 }`;
+
 const atmoVert = `varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);} `;
 const atmoFrag = `varying vec3 vN; void main(){ float i = pow(0.68 - dot(vN, vec3(0.0,0.0,1.0)), 3.2); gl_FragColor = vec4(0.32, 0.62, 1.0, 1.0) * i * 1.25; }`;
 
-export default function Globe({ onReady }) {
+function disposeObject(obj) {
+  obj.traverse((o) => {
+    o.geometry?.dispose?.();
+    if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose?.());
+    else o.material?.dispose?.();
+  });
+}
+
+function lineFromLatLon(points, radiusFn, color) {
+  const pos = [];
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const a = points[i];
+    const b = points[i + 1];
+    const ra = radiusFn(a[0], a[1]);
+    const rb = radiusFn(b[0], b[1]);
+    pos.push(...latLonToXYZ(a[0], a[1], ra), ...latLonToXYZ(b[0], b[1], rb));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.92, depthWrite: false }));
+}
+
+function densify(flat, maxDeg = 1.4) {
+  const pts = [];
+  for (let i = 0; i < flat.length; i += 2) pts.push([flat[i], flat[i + 1]]);
+  const out = [];
+  for (let i = 0; i < pts.length; i += 1) {
+    if (!i) { out.push(pts[0]); continue; }
+    const a = lonLatToVec(pts[i - 1][0], pts[i - 1][1]);
+    const b = lonLatToVec(pts[i][0], pts[i][1]);
+    const ang = Math.acos(Math.max(-1, Math.min(1, a.dot(b)))) * 180 / Math.PI;
+    const n = Math.max(1, Math.ceil(ang / maxDeg));
+    for (let k = 1; k <= n; k += 1) {
+      const t = k / n;
+      const lat = pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t;
+      let lon = pts[i][1];
+      let lon0 = pts[i - 1][1];
+      if (Math.abs(lon - lon0) > 180) lon += lon < lon0 ? 360 : -360;
+      out.push([lat, lon0 + (lon - lon0) * t]);
+    }
+  }
+  return out;
+}
+
+export default function Globe({
+  onReady,
+  layers,
+  exaggeration = 18,
+  bathymetry = true,
+  satGroups,
+  onInspect,
+  onHover,
+  onStatus,
+}) {
   const hostRef = useRef(null);
+  const propsRef = useRef({ layers, exaggeration, bathymetry, satGroups, onInspect, onHover, onStatus, onReady });
+  propsRef.current = { layers, exaggeration, bathymetry, satGroups, onInspect, onHover, onStatus, onReady };
+
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return undefined;
     let renderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
-    } catch (e) { host.dataset.webgl = 'off'; return undefined; }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    } catch (e) {
+      host.dataset.webgl = 'off';
+      return undefined;
+    }
+    const mobile = Math.min(window.innerWidth, window.innerHeight) < 700 || window.innerWidth < 700;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+    const camera = new THREE.PerspectiveCamera(30, 1, 0.08, 80);
     camera.position.set(0, 0, 4.4);
 
     const loader = new THREE.TextureLoader();
     const aniso = renderer.capabilities.getMaxAnisotropy();
-    const tex = (url) => { const t = loader.load(url, () => { loaded += 1; if (loaded === 2 && onReady) onReady(); }); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = Math.min(8, aniso); return t; };
     let loaded = 0;
+    const tex = (url) => {
+      const t = loader.load(url, () => {
+        loaded += 1;
+        if (loaded === 2 && propsRef.current.onReady) propsRef.current.onReady();
+      });
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = Math.min(8, aniso);
+      t.wrapS = THREE.RepeatWrapping;
+      return t;
+    };
+    const blankBathy = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
+    blankBathy.needsUpdate = true;
     const uniforms = {
       dayMap: { value: tex('/textures/earth-day-2048.jpg') },
       nightMap: { value: tex('/textures/earth-night-2048.jpg') },
+      bathyMap: { value: blankBathy },
       sunDir: { value: new THREE.Vector3(1, 0, 0) },
+      imageryOn: { value: 1 },
+      bathyOn: { value: 1 },
+      reliefOn: { value: 1 },
     };
+
     const tilt = new THREE.Group();
     tilt.rotation.z = 23.4 * Math.PI / 180 * 0.6;
     tilt.rotation.x = 0.28;
     scene.add(tilt);
-    const earth = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), new THREE.ShaderMaterial({ uniforms, vertexShader: earthVert, fragmentShader: earthFrag }));
-    tilt.add(earth);
-    const atmo = new THREE.Mesh(new THREE.SphereGeometry(1.12, 64, 48), new THREE.ShaderMaterial({ vertexShader: atmoVert, fragmentShader: atmoFrag, side: THREE.BackSide, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    const earthGroup = new THREE.Group();
+    tilt.add(earthGroup);
+
+    const segW = mobile ? 180 : 320;
+    const segH = mobile ? 90 : 160;
+    const earthGeo = new THREE.SphereGeometry(1, segW, segH);
+    const earth = new THREE.Mesh(earthGeo, new THREE.ShaderMaterial({
+      uniforms, vertexShader: earthVert, fragmentShader: earthFrag,
+    }));
+    earthGroup.add(earth);
+    const atmo = new THREE.Mesh(
+      new THREE.SphereGeometry(1.12, 64, 48),
+      new THREE.ShaderMaterial({
+        vertexShader: atmoVert, fragmentShader: atmoFrag, side: THREE.BackSide,
+        blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
+      }),
+    );
     scene.add(atmo);
 
-    const setSun = () => { const s = subsolarPoint(new Date()); uniforms.sunDir.value.copy(lonLatToVec(s.lat, s.lon)); };
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enablePan = false;
+    controls.minDistance = 1.55;
+    controls.maxDistance = 14;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.rotateSpeed = 0.55;
+    controls.zoomSpeed = 0.7;
+    renderer.domElement.style.touchAction = 'none';
+
+    const baseRot = -Math.PI / 2 - (-85 * Math.PI / 180);
+    earthGroup.rotation.y = baseRot;
+
+    const sprite = (() => {
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = 64;
+      const g = cv.getContext('2d');
+      const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grd.addColorStop(0, 'rgba(255,255,255,1)');
+      grd.addColorStop(0.45, 'rgba(255,255,255,0.95)');
+      grd.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grd;
+      g.fillRect(0, 0, 64, 64);
+      const t = new THREE.CanvasTexture(cv);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    })();
+
+    const overlay = new THREE.Group();
+    earthGroup.add(overlay);
+    const satRoot = new THREE.Group();
+    earthGroup.add(satRoot);
+
+    const state = {
+      etopo: null,
+      oscar: null,
+      plates: null,
+      volcanoes: null,
+      water: null,
+      usgs: null,
+      sats: [],
+      satrecs: new Map(),
+      selected: null,
+      lastExag: null,
+      lastBathy: null,
+      lastRelief: null,
+      layersBuilt: {},
+      feed: {
+        usgs: { status: 'loading' },
+        celestrak: { status: 'loading' },
+        etopo: { status: 'loading' },
+      },
+    };
+
+    const report = () => {
+      propsRef.current.onStatus?.({
+        ...state.feed,
+        satCount: state.sats.length,
+        quakeCount: state.usgs?.ok ? state.usgs.events.length : null,
+      });
+    };
+
+    const radiusFn = (lat, lon) => overlayRadius(
+      state.etopo, lat, lon,
+      propsRef.current.layers?.relief ? propsRef.current.exaggeration : 0,
+      propsRef.current.bathymetry,
+    );
+
+    const applyDisplacement = () => {
+      const reliefOn = !!propsRef.current.layers?.relief;
+      const exag = reliefOn ? Number(propsRef.current.exaggeration) || 0 : 0;
+      const bathy = !!propsRef.current.bathymetry && reliefOn;
+      if (state.etopo && state.lastExag === exag && state.lastBathy === bathy && state.lastRelief === reliefOn) return;
+      state.lastExag = exag;
+      state.lastBathy = bathy;
+      state.lastRelief = reliefOn;
+      const pos = earthGeo.attributes.position;
+      const nrm = earthGeo.attributes.normal;
+      for (let i = 0; i < pos.count; i += 1) {
+        const x = pos.getX(i); const y = pos.getY(i); const z = pos.getZ(i);
+        const ll = xyzToLatLon(x, y, z);
+        const elev = state.etopo ? elevationAt(state.etopo, ll.lat, ll.lon) : 0;
+        const r = displacedRadius(elev == null ? 0 : elev, exag, bathy);
+        const inv = 1 / (Math.hypot(x, y, z) || 1);
+        pos.setXYZ(i, x * inv * r, y * inv * r, z * inv * r);
+        if (nrm) nrm.setXYZ(i, x * inv, y * inv, z * inv);
+      }
+      pos.needsUpdate = true;
+      earthGeo.computeVertexNormals();
+      uniforms.bathyOn.value = bathy ? 1 : 0;
+      uniforms.reliefOn.value = reliefOn && exag > 0 ? 1 : 0;
+    };
+
+    const setSun = () => {
+      const s = subsolarPoint(new Date());
+      uniforms.sunDir.value.copy(lonLatToVec(s.lat, s.lon));
+    };
     setSun();
     const sunTimer = setInterval(setSun, 60000);
-    // Start with North America (Michigan ~ -85°) facing the viewer.
-    const baseRot = -Math.PI / 2 - (-85 * Math.PI / 180);
-    earth.rotation.y = baseRot;
+
+    const clearNamed = (name) => {
+      const prev = overlay.getObjectByName(name);
+      if (prev) { overlay.remove(prev); disposeObject(prev); }
+    };
+
+    const buildPlates = () => {
+      clearNamed('plates');
+      if (!state.plates) return;
+      const group = new THREE.Group();
+      group.name = 'plates';
+      const order = state.plates.classOrder || [];
+      for (const b of state.plates.boundaries) {
+        const cls = order[b[1]] || 'SUB';
+        const pts = densify(b[5], 1.2);
+        const line = lineFromLatLon(pts, radiusFn, PLATE_COLORS[cls] || '#ffc861');
+        group.add(line);
+      }
+      overlay.add(group);
+    };
+
+    const buildVolcanoes = () => {
+      clearNamed('volcanoes');
+      if (!state.volcanoes) return;
+      const list = state.volcanoes.volcanoes;
+      const pos = new Float32Array(list.length * 3);
+      const col = new Float32Array(list.length * 3);
+      const c = new THREE.Color();
+      list.forEach((v, i) => {
+        pos.set(latLonToXYZ(v[0], v[1], radiusFn(v[0], v[1])), i * 3);
+        c.set(v[7] === 'D1' ? '#ff4b3e' : v[7] === 'D2' || v[7] === 'D3' ? '#ff9440' : '#ffd36b');
+        col.set([c.r, c.g, c.b], i * 3);
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const pts = new THREE.Points(g, new THREE.PointsMaterial({
+        map: sprite, size: mobile ? 7 : 8, sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false, alphaTest: 0.15,
+      }));
+      pts.name = 'volcanoes';
+      overlay.add(pts);
+    };
+
+    const buildWater = () => {
+      clearNamed('water');
+      if (!state.water) return;
+      const group = new THREE.Group();
+      group.name = 'water';
+      for (const river of state.water.rivers) {
+        if (river[1] > 4) continue;
+        group.add(lineFromLatLon(densify(river[3], 1.1), radiusFn, 0x6fc4ff));
+      }
+      overlay.add(group);
+    };
+
+    const buildQuakes = () => {
+      clearNamed('quakes');
+      const events = state.usgs?.ok ? state.usgs.events : [];
+      if (!events.length) return;
+      const pos = new Float32Array(events.length * 3);
+      const col = new Float32Array(events.length * 3);
+      const c = new THREE.Color();
+      events.forEach((e, i) => {
+        pos.set(latLonToXYZ(e.lat, e.lon, radiusFn(e.lat, e.lon)), i * 3);
+        c.set(e.depthKm < 70 ? '#ff5a3c' : e.depthKm < 300 ? '#ffd23f' : '#4da3ff');
+        col.set([c.r, c.g, c.b], i * 3);
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const pts = new THREE.Points(g, new THREE.PointsMaterial({
+        map: sprite, size: mobile ? 9 : 10, sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false, alphaTest: 0.15,
+      }));
+      pts.name = 'quakes';
+      overlay.add(pts);
+    };
+
+    const buildCurrents = () => {
+      clearNamed('currents');
+      const group = new THREE.Group();
+      group.name = 'currents';
+      for (const cur of CURRENTS) {
+        const flat = cur.pts.flatMap((p) => p);
+        if (cur.closed) flat.push(cur.pts[0][0], cur.pts[0][1]);
+        group.add(lineFromLatLon(densify(flat, 1.4), radiusFn, cur.kind === 'warm' ? 0xff8a3d : 0x57b3ff));
+      }
+      overlay.add(group);
+    };
+
+    const buildOscar = () => {
+      clearNamed('oscar');
+      if (!state.oscar) return;
+      const pos = [];
+      const col = [];
+      const c = new THREE.Color();
+      for (let lat = -70; lat <= 70; lat += mobile ? 8 : 5) {
+        for (let lon = -180; lon < 180; lon += mobile ? 8 : 5) {
+          const u = sampleGrid(state.oscar.meta, state.oscar.data, lat, lon, 0);
+          const v = sampleGrid(state.oscar.meta, state.oscar.data, lat, lon, 1);
+          if (u == null || v == null) continue;
+          const uu = u / 100; const vv = v / 100;
+          const spd = Math.hypot(uu, vv);
+          if (spd < 0.04) continue;
+          const lat2 = lat + vv * 1.6;
+          const lon2 = lon + uu * 1.6 / Math.max(0.2, Math.cos(lat * Math.PI / 180));
+          const r1 = radiusFn(lat, lon);
+          const r2 = radiusFn(lat2, lon2);
+          pos.push(...latLonToXYZ(lat, lon, r1), ...latLonToXYZ(lat2, lon2, r2));
+          c.setRGB(0.2 + 0.8 * Math.min(1, spd / 0.8), 0.55, 0.95 - 0.4 * Math.min(1, spd / 0.8));
+          col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 }));
+      lines.name = 'oscar';
+      overlay.add(lines);
+    };
+
+    const windState = { pts: null, n: mobile ? 280 : 520 };
+    const buildWinds = () => {
+      clearNamed('winds');
+      const n = windState.n;
+      const pos = new Float32Array(n * 6);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+      const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0.7 }));
+      lines.name = 'winds';
+      overlay.add(lines);
+      windState.pts = Array.from({ length: n }, () => ({
+        lat: Math.asin(Math.random() * 2 - 1) * 180 / Math.PI,
+        lon: Math.random() * 360 - 180,
+      }));
+    };
+
+    const schematicWind = (lat) => {
+      const a = Math.abs(lat); const s = Math.sign(lat) || 1;
+      if (a < 30) { const k = Math.sin(Math.PI * a / 30); return [-6.5 * k, -s * 3 * k]; }
+      if (a < 60) { const k = Math.sin(Math.PI * (a - 30) / 30); return [8 * k, s * 2 * k]; }
+      const k = Math.sin(Math.PI * (a - 60) / 30); return [-4 * k, -s * 1.5 * k];
+    };
+
+    const stepWinds = (dt) => {
+      const lines = overlay.getObjectByName('winds');
+      if (!lines || !windState.pts) return;
+      const pos = lines.geometry.attributes.position.array;
+      windState.pts.forEach((p, i) => {
+        const [u, v] = schematicWind(p.lat);
+        const nlat = Math.max(-89, Math.min(89, p.lat + v * dt * 0.9));
+        const nlon = ((p.lon + u * dt * 0.9 / Math.max(0.15, Math.cos(p.lat * Math.PI / 180)) + 540) % 360) - 180;
+        pos.set(latLonToXYZ(p.lat, p.lon, radiusFn(p.lat, p.lon)), i * 6);
+        pos.set(latLonToXYZ(nlat, nlon, radiusFn(nlat, nlon)), i * 6 + 3);
+        p.lat = nlat; p.lon = nlon;
+      });
+      lines.geometry.attributes.position.needsUpdate = true;
+    };
+
+    const satPoints = { mesh: null, track: null };
+    const rebuildSatPoints = () => {
+      if (satPoints.mesh) { satRoot.remove(satPoints.mesh); disposeObject(satPoints.mesh); satPoints.mesh = null; }
+      const n = state.sats.length;
+      const pos = new Float32Array(Math.max(1, n) * 3);
+      const col = new Float32Array(Math.max(1, n) * 3);
+      const c = new THREE.Color();
+      state.sats.forEach((s, i) => {
+        pos.set([s.x, s.y, s.z], i * 3);
+        c.set(s.group === 'stations' ? '#F2A900' : s.group === 'weather' ? '#7be36b' : s.group === 'science' ? '#5fd4ff' : '#d0d7de');
+        col.set([c.r, c.g, c.b], i * 3);
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      g.setDrawRange(0, n);
+      satPoints.mesh = new THREE.Points(g, new THREE.PointsMaterial({
+        map: sprite, size: mobile ? 8 : 9, sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false, alphaTest: 0.12,
+      }));
+      satPoints.mesh.frustumCulled = false;
+      satRoot.add(satPoints.mesh);
+    };
+
+    const updateSatellites = (now) => {
+      if (!propsRef.current.layers?.satellites) {
+        satRoot.visible = false;
+        return;
+      }
+      satRoot.visible = true;
+      state.sats.forEach((s) => {
+        const rec = state.satrecs.get(s.norad);
+        if (!rec) return;
+        const p = propagateGp(rec, now);
+        if (!p) { s.ok = false; return; }
+        Object.assign(s, p, { ok: true });
+      });
+      if (!satPoints.mesh || satPoints.mesh.geometry.attributes.position.count < state.sats.length) rebuildSatPoints();
+      const pos = satPoints.mesh.geometry.attributes.position;
+      state.sats.forEach((s, i) => {
+        pos.setXYZ(i, s.x, s.y, s.z);
+      });
+      pos.needsUpdate = true;
+      satPoints.mesh.geometry.setDrawRange(0, state.sats.length);
+      if (state.selected?.norad) {
+        const rec = state.satrecs.get(state.selected.norad);
+        const live = state.sats.find((s) => s.norad === state.selected.norad);
+        if (rec && live?.ok) {
+          const track = orbitTrack(rec, now, mobile ? 64 : 96);
+          if (satPoints.track) { satRoot.remove(satPoints.track); disposeObject(satPoints.track); }
+          const arr = [];
+          for (let i = 0; i < track.length - 1; i += 1) {
+            arr.push(track[i].x, track[i].y, track[i].z, track[i + 1].x, track[i + 1].y, track[i + 1].z);
+          }
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+          satPoints.track = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xF2A900, transparent: true, opacity: 0.85 }));
+          satRoot.add(satPoints.track);
+        }
+      }
+    };
+
+    const syncLayers = async () => {
+      const L = propsRef.current.layers || {};
+      uniforms.imageryOn.value = L.imagery === false ? 0 : 1;
+      atmo.visible = L.atmosphere !== false;
+      applyDisplacement();
+
+      const need = async (flag, key, loaderFn, builder) => {
+        if (!L[flag]) { clearNamed(key); return; }
+        if (!state.layersBuilt[key]) {
+          await loaderFn();
+          state.layersBuilt[key] = true;
+        }
+        if (!overlay.getObjectByName(key)) builder();
+      };
+
+      await need('plates', 'plates', async () => {
+        if (!state.plates) state.plates = await fetch('/true-earth/plates.json').then((r) => { if (!r.ok) throw new Error('plates'); return r.json(); });
+      }, buildPlates);
+      await need('volcanoes', 'volcanoes', async () => {
+        if (!state.volcanoes) state.volcanoes = await fetch('/true-earth/volcanoes.json').then((r) => { if (!r.ok) throw new Error('volcanoes'); return r.json(); });
+      }, buildVolcanoes);
+      await need('water', 'water', async () => {
+        if (!state.water) state.water = await fetch('/true-earth/water.json').then((r) => { if (!r.ok) throw new Error('water'); return r.json(); });
+      }, buildWater);
+      await need('earthquakes', 'quakes', async () => {
+        if (!state.usgs) {
+          state.usgs = await fetchUsgsDay();
+          state.feed.usgs = state.usgs.ok
+            ? { status: 'live', fetchedAt: state.usgs.fetchedAt, count: state.usgs.events.length, source: state.usgs.source }
+            : { status: 'unavailable', fetchedAt: state.usgs.fetchedAt, error: state.usgs.error, source: state.usgs.source };
+          report();
+        }
+      }, buildQuakes);
+      await need('currents', 'currents', async () => {}, buildCurrents);
+      await need('oscar', 'oscar', async () => {
+        if (!state.oscar) state.oscar = await loadGrid('/true-earth/ocean', 'oscar_2008_2017_mean_1deg');
+      }, buildOscar);
+      await need('winds', 'winds', async () => {}, buildWinds);
+
+      if (L.satellites) await ensureSatellites();
+      else satRoot.visible = false;
+    };
+
+    const ensureSatellites = async () => {
+      const wanted = propsRef.current.satGroups || {};
+      const active = SAT_GROUPS.filter((g) => wanted[g.id]);
+      const records = [];
+      const groupStatus = {};
+      for (const g of active) {
+        const cap = mobile && g.id === 'starlink' ? 40 : g.cap;
+        for (const name of g.groups) {
+          const result = await fetchCelestrakGroup(name, cap);
+          groupStatus[name] = result;
+          if (result.ok) {
+            for (const rec of result.records) records.push({ rec, group: g.id });
+          }
+        }
+      }
+      const anyOk = Object.values(groupStatus).some((s) => s.ok);
+      const anyFail = Object.values(groupStatus).some((s) => !s.ok);
+      const fetchedAt = Object.values(groupStatus).map((s) => s.fetchedAt).filter(Boolean).sort().at(-1) || null;
+      state.feed.celestrak = {
+        status: !active.length ? 'off' : anyOk ? (anyFail ? 'partial' : 'live') : 'unavailable',
+        fetchedAt,
+        groups: groupStatus,
+        source: 'CelesTrak GP JSON',
+      };
+      const next = [];
+      const seen = new Set();
+      for (const { rec, group } of records) {
+        const norad = rec.NORAD_CAT_ID;
+        if (seen.has(norad)) continue;
+        seen.add(norad);
+        let satrec = state.satrecs.get(norad);
+        if (!satrec) {
+          satrec = satrecFromGp(rec);
+          if (satrec) state.satrecs.set(norad, satrec);
+        }
+        if (!satrec) continue;
+        next.push({
+          name: rec.OBJECT_NAME, norad, group, satrec,
+          x: 0, y: 0, z: 0, lat: 0, lon: 0, altKm: 0, speedKmS: 0, ok: false,
+        });
+      }
+      state.sats = next;
+      rebuildSatPoints();
+      report();
+    };
+
+    const loadEtopo = async () => {
+      try {
+        state.etopo = await loadGrid('/true-earth/ocean', 'etopo2022_30m');
+        const texData = buildBathymetryTextureData(state.etopo);
+        const t = new THREE.DataTexture(texData.px, texData.width, texData.height);
+        t.needsUpdate = true;
+        t.flipY = true;
+        t.wrapS = THREE.RepeatWrapping;
+        t.magFilter = THREE.LinearFilter;
+        t.minFilter = THREE.LinearFilter;
+        uniforms.bathyMap.value = t;
+        state.feed.etopo = {
+          status: 'observed',
+          source: 'NOAA NCEI ETOPO 2022, 0.5° point samples',
+          min: state.etopo.meta.min,
+          max: state.etopo.meta.max,
+        };
+        state.lastExag = null;
+        applyDisplacement();
+        overlay.children.slice().forEach((ch) => { overlay.remove(ch); disposeObject(ch); });
+        syncLayers();
+        report();
+      } catch (err) {
+        state.feed.etopo = { status: 'unavailable', error: err?.message || 'ETOPO grid unavailable' };
+        report();
+      }
+    };
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const highlight = new THREE.Mesh(
+      new THREE.SphereGeometry(0.018, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xF2A900, transparent: true, opacity: 0.9, depthWrite: false }),
+    );
+    highlight.visible = false;
+    highlight.renderOrder = 20;
+    earthGroup.add(highlight);
+    let downX = 0; let downY = 0; let dragging = false;
+    const pickPx = () => (mobile ? 22 : 16);
+    const projectLocal = (x, y, z, rect) => {
+      const tmp = new THREE.Vector3(x, y, z);
+      earthGroup.localToWorld(tmp);
+      tmp.project(camera);
+      if (tmp.z > 1) return null;
+      return {
+        x: (tmp.x * 0.5 + 0.5) * rect.width,
+        y: (-tmp.y * 0.5 + 0.5) * rect.height,
+      };
+    };
+    const nearestScreen = (items, cx, cy, rect, getXYZ) => {
+      let best = null;
+      let bestPx = pickPx();
+      for (const item of items) {
+        const xyz = getXYZ(item);
+        if (!xyz) continue;
+        const p = projectLocal(xyz[0], xyz[1], xyz[2], rect);
+        if (!p) continue;
+        const d = Math.hypot(p.x - (cx - rect.left), p.y - (cy - rect.top));
+        if (d < bestPx) { bestPx = d; best = item; }
+      }
+      return best ? { item: best, px: bestPx } : null;
+    };
+    const kmTolerance = () => {
+      const dist = Math.max(camera.position.length() - 1, 0.08);
+      const kmPerPx = dist * 2 * Math.tan((camera.fov * Math.PI) / 360) / Math.max(host.clientHeight, 1) * 6371;
+      return Math.max(50, kmPerPx * (mobile ? 18 : 12));
+    };
+    const surfaceHit = (cx, cy, rect) => {
+      pointer.x = ((cx - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((cy - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const earthHits = raycaster.intersectObject(earth);
+      if (!earthHits.length) return null;
+      const local = earthGroup.worldToLocal(earthHits[0].point.clone());
+      return xyzToLatLon(local.x, local.y, local.z);
+    };
+    const resolveHit = (cx, cy) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      const L = propsRef.current.layers || {};
+      const markerHits = [];
+      if (L.satellites && state.sats.length) {
+        const satHit = nearestScreen(state.sats.filter((s) => s.ok), cx, cy, rect, (s) => [s.x, s.y, s.z]);
+        if (satHit) markerHits.push({ kind: 'satellite', ...satHit });
+      }
+      if (L.earthquakes && state.usgs?.ok) {
+        const quakeHit = nearestScreen(state.usgs.events, cx, cy, rect, (q) => latLonToXYZ(q.lat, q.lon, radiusFn(q.lat, q.lon)));
+        if (quakeHit) markerHits.push({ kind: 'earthquake', ...quakeHit });
+      }
+      if (L.volcanoes && state.volcanoes?.volcanoes) {
+        const volcHit = nearestScreen(state.volcanoes.volcanoes, cx, cy, rect, (v) => latLonToXYZ(v[0], v[1], radiusFn(v[0], v[1])));
+        if (volcHit) markerHits.push({ kind: 'volcano', ...volcHit });
+      }
+      markerHits.sort((a, b) => a.px - b.px);
+      const marker = markerHits[0];
+      if (marker?.kind === 'satellite') {
+        const sat = marker.item;
+        const live = propagateGp(state.satrecs.get(sat.norad), new Date()) || sat;
+        return {
+          kind: 'satellite',
+          name: sat.name,
+          norad: sat.norad,
+          group: sat.group,
+          altKm: live.altKm,
+          speedKmS: live.speedKmS,
+          lat: live.lat,
+          lon: live.lon,
+          fetchedAt: state.feed.celestrak.fetchedAt,
+          source: 'CelesTrak GP + satellite.js SGP4',
+          badge: 'live',
+          highlight: [live.x, live.y, live.z],
+        };
+      }
+      const ll = surfaceHit(cx, cy, rect);
+      if (!ll && !marker) return null;
+      const elev = ll && state.etopo ? elevationAt(state.etopo, ll.lat, ll.lon) : null;
+      const tol = kmTolerance();
+      if (marker?.kind === 'earthquake') {
+        const q = marker.item;
+        return {
+          kind: 'earthquake',
+          quake: q,
+          lat: q.lat,
+          lon: q.lon,
+          elevationM: elev,
+          badge: 'live',
+          source: state.usgs.source,
+          fetchedAt: state.usgs.fetchedAt,
+          highlight: latLonToXYZ(q.lat, q.lon, radiusFn(q.lat, q.lon)),
+        };
+      }
+      if (marker?.kind === 'volcano') {
+        const v = marker.item;
+        return {
+          kind: 'volcano',
+          volcano: {
+            lat: v[0], lon: v[1], elevationM: v[2], name: v[3], country: v[4], type: v[5], dating: v[6], recency: v[7],
+          },
+          lat: v[0],
+          lon: v[1],
+          badge: 'observed',
+          source: 'NOAA NCEI Global Volcano Location Database · snapshot 2026-12-09',
+          highlight: latLonToXYZ(v[0], v[1], radiusFn(v[0], v[1])),
+        };
+      }
+      if (!ll) return null;
+      if (L.plates && state.plates) {
+        const plate = nearestPlate(ll.lat, ll.lon, state.plates, tol);
+        if (plate) {
+          return {
+            kind: 'plate', plate, lat: ll.lat, lon: ll.lon, elevationM: elev, badge: 'observed',
+            source: 'Bird (2003) PB2002', highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+          };
+        }
+      }
+      if (L.water && state.water) {
+        const river = nearestRiver(ll.lat, ll.lon, state.water, tol);
+        if (river) {
+          return {
+            kind: 'river', river, lat: ll.lat, lon: ll.lon, elevationM: elev, badge: 'observed',
+            source: 'Natural Earth 1:50m', highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+          };
+        }
+        const lake = nearestLake(ll.lat, ll.lon, state.water, tol);
+        if (lake) {
+          return {
+            kind: 'lake', lake, lat: ll.lat, lon: ll.lon, elevationM: elev, badge: 'observed',
+            source: 'Natural Earth 1:50m', highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+          };
+        }
+      }
+      if (L.oscar && state.oscar) {
+        const flow = oscarAt(state.oscar, ll.lat, ll.lon);
+        if (flow) {
+          return {
+            kind: 'oscar', flow, lat: ll.lat, lon: ll.lon, elevationM: elev, badge: 'observed',
+            source: 'OSCAR 2008–2017 mean · 1°', highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+          };
+        }
+      }
+      if (L.currents) {
+        const current = nearestCurrent(ll.lat, ll.lon, Math.max(tol, 180));
+        if (current) {
+          return {
+            kind: 'current', current, lat: ll.lat, lon: ll.lon, elevationM: elev, badge: 'schematic',
+            source: 'Ocean Dynamics Atlas schematic paths', highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+          };
+        }
+      }
+      if (L.winds) {
+        const zone = windZone(ll.lat);
+        return {
+          kind: 'wind', zone, lat: ll.lat, lon: ll.lon, elevationM: elev, badge: 'schematic',
+          source: 'Three-cell teaching model · not live weather', highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+        };
+      }
+      return {
+        kind: 'surface',
+        lat: ll.lat,
+        lon: ll.lon,
+        elevationM: elev,
+        elevLabel: formatElev(elev),
+        badge: elev == null ? 'unavailable' : 'observed',
+        source: 'NOAA NCEI ETOPO 2022 · 0.5° point sample',
+        highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+      };
+    };
+    const setHighlight = (hit) => {
+      if (!hit?.highlight) { highlight.visible = false; return; }
+      highlight.position.set(hit.highlight[0], hit.highlight[1], hit.highlight[2]);
+      highlight.visible = true;
+    };
+    const markDown = (ev) => {
+      downX = ev.clientX; downY = ev.clientY; dragging = false; host.dataset.userOrbit = '1';
+    };
+    const onMove = (ev) => {
+      if (ev.buttons) {
+        if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 5) dragging = true;
+        return;
+      }
+      const hit = resolveHit(ev.clientX, ev.clientY);
+      renderer.domElement.style.cursor = hit && hit.kind !== 'surface' ? 'pointer' : (hit ? 'pointer' : 'grab');
+      setHighlight(hit);
+      propsRef.current.onHover?.(hit ? { ...hit, clientX: ev.clientX, clientY: ev.clientY } : null);
+    };
+    const onLeave = () => {
+      renderer.domElement.style.cursor = 'grab';
+      if (!state.selected) highlight.visible = false;
+      propsRef.current.onHover?.(null);
+    };
+    const pick = (ev) => {
+      const cx = ev.clientX ?? ev.changedTouches?.[0]?.clientX;
+      const cy = ev.clientY ?? ev.changedTouches?.[0]?.clientY;
+      if (cx == null) return;
+      if (dragging || Math.hypot(cx - downX, cy - downY) > 5) return;
+      const hit = resolveHit(cx, cy);
+      if (!hit) return;
+      state.selected = hit.kind === 'satellite' ? { norad: hit.norad } : hit;
+      setHighlight(hit);
+      propsRef.current.onInspect?.(hit);
+    };
+    renderer.domElement.style.cursor = 'grab';
+    renderer.domElement.addEventListener('pointerdown', markDown);
+    renderer.domElement.addEventListener('pointermove', onMove);
+    renderer.domElement.addEventListener('pointerleave', onLeave);
+    renderer.domElement.addEventListener('pointerup', pick);
 
     const resize = () => {
       const w = host.clientWidth; const h = host.clientHeight;
       if (!w || !h) return;
       renderer.setSize(w, h, false);
-      renderer.domElement.style.width = `${w}px`; renderer.domElement.style.height = `${h}px`;
+      renderer.domElement.style.width = `${w}px`;
+      renderer.domElement.style.height = `${h}px`;
       camera.aspect = w / h;
-      // keep the globe filling ~78% of the smaller side
-      const fit = 1.32 / Math.tan((camera.fov * Math.PI) / 360);
-      camera.position.z = w >= h ? fit : fit * (h / w) * 0.98;
       camera.updateProjectionMatrix();
     };
     const ro = new ResizeObserver(resize); ro.observe(host); resize();
 
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) controls.enableDamping = false;
     let raf = 0; let last = 0; let visible = true; const t0 = performance.now();
+    let lastSat = 0; let lastLayerSig = '';
     const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; }); io.observe(host);
+
+    loadEtopo().then(() => syncLayers());
+
     const frame = (now) => {
       raf = requestAnimationFrame(frame);
       if (!visible || document.hidden || now - last < 33) return;
+      const dt = Math.min(0.05, (now - last) / 1000 || 0.033);
       last = now;
-      if (!reduce) earth.rotation.y = baseRot + ((now - t0) / 1000) * 0.035;
+      const L = propsRef.current.layers || {};
+      const sig = JSON.stringify({ L, e: propsRef.current.exaggeration, b: propsRef.current.bathymetry, s: propsRef.current.satGroups });
+      if (sig !== lastLayerSig) {
+        lastLayerSig = sig;
+        state.layersBuilt = {};
+        overlay.children.slice().forEach((ch) => { overlay.remove(ch); disposeObject(ch); });
+        applyDisplacement();
+        syncLayers().catch(() => {});
+      } else {
+        applyDisplacement();
+      }
+      if (!reduce && !host.dataset.userOrbit) earthGroup.rotation.y = baseRot + ((now - t0) / 1000) * 0.035;
+      if (L.winds && !reduce) stepWinds(dt);
+      if (now - lastSat > 1000) { lastSat = now; updateSatellites(new Date()); }
+      controls.update();
       renderer.render(scene, camera);
     };
     raf = requestAnimationFrame(frame);
+
     return () => {
-      cancelAnimationFrame(raf); clearInterval(sunTimer); ro.disconnect(); io.disconnect();
+      cancelAnimationFrame(raf);
+      clearInterval(sunTimer);
+      ro.disconnect();
+      io.disconnect();
+      renderer.domElement.removeEventListener('pointerup', pick);
+      renderer.domElement.removeEventListener('pointerdown', markDown);
+      renderer.domElement.removeEventListener('pointermove', onMove);
+      renderer.domElement.removeEventListener('pointerleave', onLeave);
+      highlight.geometry.dispose();
+      highlight.material.dispose();
+      controls.dispose();
+      earthGeo.dispose();
+      earth.material.dispose();
+      atmo.geometry.dispose();
+      atmo.material.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement);
     };
   }, []);
+
   return <div className="globe-canvas" ref={hostRef} />;
 }

@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { useStore } from '../stores/useStore';
+import { useLayout } from '../stores/useLayout';
 import { formatUtc, formatDetroit } from '../lib/time';
 import { fmt } from '../lib/format';
 
 export default function Header() {
   const { payload, status, fetchedAt } = useStore();
+  const { hudMode, toggleHudMode } = useLayout();
   const [now, setNow] = useState(null);
   useEffect(() => {
     setNow(new Date());
@@ -32,6 +34,14 @@ export default function Header() {
         <span className="pulse" />
         <b>{live ? 'LIVE' : status === 'loading' ? 'LOADING' : status === 'stale' ? 'STALE' : 'OFFLINE'}</b>
       </div>
+      <button
+        type="button"
+        className={`hud-mode-toggle ${hudMode === 'minimal' ? 'is-minimal' : ''}`}
+        onClick={toggleHudMode}
+        aria-pressed={hudMode === 'minimal'}
+      >
+        {hudMode === 'minimal' ? 'Full HUD' : 'Minimal'}
+      </button>
       <div className="clock-block">
         <strong>{now ? now.toLocaleTimeString('en-GB', { timeZone: 'UTC', hour12: false }) : '--:--:--'} <small>UTC</small></strong>
         <small className="clock-et">{now ? formatDetroit(now, { seconds: false }) : 'America/Detroit'}</small>

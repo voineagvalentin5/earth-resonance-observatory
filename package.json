@@ -16,6 +16,7 @@
     "next": "latest",
     "react": "latest",
     "react-dom": "latest",
+    "satellite.js": "7.2.0",
     "three": "latest",
     "zustand": "latest"
   },

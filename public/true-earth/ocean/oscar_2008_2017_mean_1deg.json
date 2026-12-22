@@ -1,0 +1,17 @@
+{
+ "file": "oscar_2008_2017_mean_1deg.i16",
+ "type": "int16-le cm/s, plane 0 = u (eastward), plane 1 = v (northward), -32768 = land/ice/no data",
+ "width": 360,
+ "height": 161,
+ "lat0": 80.0,
+ "dlat": -1.0,
+ "lon0": 20.0,
+ "dlon": 1.0,
+ "fields": 130,
+ "first": "2008-01-01",
+ "last": "2018-01-01",
+ "maxSpeed": 1.271,
+ "meanSpeed": 0.078,
+ "wet": 34534,
+ "sha256": "56c33f417b54b892d4f0843a9687cf7271692709ec72f014352d71fdbbe90498"
+}
