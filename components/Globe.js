@@ -74,17 +74,18 @@ void main(){
   vec3 nightLand = vec3(0.0032, 0.0046, 0.0088);
   vec3 nightGround = mix(nightLand, nightOcean, ocean);
   float citySignal = max(night.r, night.r * 0.90 + night.g * 0.22 - night.b * 0.18);
-  float cityCore = smoothstep(0.0068, 0.022, citySignal);
-  float cityMask = pow(cityCore, 0.72) * lightsOn;
+  float cityCore = smoothstep(0.0050, 0.018, citySignal);
+  float cityMask = pow(cityCore, 0.62) * lightsOn;
   vec3 cityGold = mix(vec3(1.00, 0.667, 0.231), vec3(1.00, 0.812, 0.439), smoothstep(0.02, 0.12, citySignal));
-  vec3 city = cityGold * cityMask * (2.8 + 5.4 * citySignal);
+  vec3 city = cityGold * cityMask * (3.2 + 5.8 * citySignal);
   vec3 dark = nightGround + city;
   vec3 col = mix(dark, lit, dayMix);
-  float graze = exp(-pow(ndotl / 0.145, 2.0));
+  float graze = exp(-pow(ndotl / 0.118, 2.0));
+  float duskKeep = smoothstep(-0.085, 0.03, ndotl);
   if (realSunOn > 0.5) {
     vec3 amber = vec3(1.00, 0.58, 0.16);
-    col += amber * graze * 0.34;
-    col = mix(col, col * vec3(1.18, 0.82, 0.46), graze * 0.48);
+    col += amber * graze * duskKeep * 0.40;
+    col = mix(col, col * vec3(1.16, 0.84, 0.48), graze * duskKeep * 0.52);
   }
   if (realSunOn < 0.5) col = day * (0.42 + 0.7 * clamp(dot(n, normalize(vec3(0.35, 0.55, 0.75))), 0.0, 1.0));
   if (reliefOn > 0.5) {
@@ -111,7 +112,7 @@ void main(){
   float fresnel = pow(0.68 - dot(vN, vec3(0.0,0.0,1.0)), 3.2);
   float sunLit = dot(normalize(vWorldN), normalize(sunDirWorld));
   float dayLimb = realSunOn > 0.5 ? smoothstep(-0.04, 0.18, sunLit) : 1.0;
-  float dusk = realSunOn > 0.5 ? exp(-pow(sunLit / 0.12, 2.0)) : 0.0;
+  float dusk = realSunOn > 0.5 ? exp(-pow(sunLit / 0.11, 2.0)) : 0.0;
   vec3 sunColor = vec3(0.46, 0.74, 1.0);
   vec3 nightColor = vec3(0.0006, 0.0010, 0.0020);
   vec3 duskColor = vec3(0.96, 0.54, 0.16);
@@ -138,12 +139,13 @@ void main(){
   float c = dot(n, normalize(sunDir));
   float lambert = clamp(c, 0.0, 1.0);
   float dayMix = realSunOn > 0.5 ? smoothstep(-0.015, 0.10, c) : 1.0;
-  float graze = realSunOn > 0.5 ? exp(-pow(c / 0.145, 2.0)) : 0.0;
+  float graze = realSunOn > 0.5 ? exp(-pow(c / 0.118, 2.0)) : 0.0;
+  float duskKeep = realSunOn > 0.5 ? smoothstep(-0.085, 0.03, c) : 0.0;
   vec3 dayCloud = max(tex.rgb, vec3(0.96)) * (0.86 + 0.38 * lambert);
   vec3 nightCloud = vec3(0.002, 0.003, 0.004);
   vec3 duskCloud = vec3(1.00, 0.78, 0.46);
   vec3 col = mix(nightCloud, dayCloud, dayMix);
-  col = mix(col, duskCloud, graze * 0.50);
+  col = mix(col, duskCloud, graze * duskKeep * 0.55);
   float a = tex.a * opacity * mix(0.03, 1.0, dayMix);
   gl_FragColor = vec4(col, a);
   #include <colorspace_fragment>
