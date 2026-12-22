@@ -20,10 +20,10 @@ const CELESTRAK_HOME = 'https://celestrak.org/NORAD/elements/';
 
 function stampLabel(value) {
   if (!value) return null;
-  const iso = typeof value === 'number' ? new Date(value).toISOString() : String(value);
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return String(value);
-  return `${formatUtc(iso, { seconds: false })} · ${formatDetroit(iso, { seconds: false })}`;
+  const utc = formatUtc(value, { seconds: false });
+  const detroit = formatDetroit(value, { seconds: false });
+  if (utc === '—' || detroit === '—') return String(value);
+  return `${utc} · ${detroit}`;
 }
 
 function inspectProvenance(inspect) {
