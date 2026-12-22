@@ -73,12 +73,11 @@ void main(){
   vec3 nightOcean = vec3(0.0009, 0.0016, 0.0032);
   vec3 nightLand = vec3(0.0032, 0.0046, 0.0088);
   vec3 nightGround = mix(nightLand, nightOcean, ocean);
-  vec3 nightLift = pow(max(night, vec3(0.0)), vec3(0.52));
-  float cityWarm = max(0.0, nightLift.r * 1.18 + nightLift.g * 0.72 - nightLift.b * 0.40);
-  float cityCore = smoothstep(0.038, 0.125, cityWarm);
-  float cityMask = cityCore * lightsOn;
-  vec3 cityGold = mix(vec3(1.00, 0.667, 0.231), vec3(1.00, 0.812, 0.439), smoothstep(0.08, 0.28, cityWarm));
-  vec3 city = cityGold * cityMask * (2.4 + 4.6 * cityWarm);
+  float citySignal = max(night.r, night.r * 0.90 + night.g * 0.22 - night.b * 0.18);
+  float cityCore = smoothstep(0.0068, 0.022, citySignal);
+  float cityMask = pow(cityCore, 0.72) * lightsOn;
+  vec3 cityGold = mix(vec3(1.00, 0.667, 0.231), vec3(1.00, 0.812, 0.439), smoothstep(0.02, 0.12, citySignal));
+  vec3 city = cityGold * cityMask * (2.8 + 5.4 * citySignal);
   vec3 dark = nightGround + city;
   vec3 col = mix(dark, lit, dayMix);
   float graze = exp(-pow(ndotl / 0.145, 2.0));
