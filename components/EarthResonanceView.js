@@ -26,6 +26,7 @@ export default function EarthResonanceView() {
   const [exaggeration, setExaggeration] = useState(24);
   const [bathymetry, setBathymetry] = useState(true);
   const [satGroups, setSatGroups] = useState(() => Object.fromEntries(SAT_GROUPS.map((g) => [g.id, g.defaultOn])));
+  const [cloudOpacity, setCloudOpacity] = useState(0.72);
   const [status, setStatus] = useState(null);
   const [inspect, setInspect] = useState(null);
   const [hover, setHover] = useState(null);
@@ -66,7 +67,7 @@ export default function EarthResonanceView() {
       className="earth-panel"
       aside={(
         <>
-          <span className="title-sub">True Earth Live · Phase 1 preview</span>
+          <span className="title-sub">True Earth Live · Phase 2 preview</span>
           {toolbar}
         </>
       )}
@@ -79,6 +80,7 @@ export default function EarthResonanceView() {
             exaggeration={exaggeration}
             bathymetry={bathymetry}
             satGroups={satGroups}
+            cloudOpacity={cloudOpacity}
             onInspect={setInspect}
             onHover={setHover}
             onStatus={setStatus}
@@ -95,6 +97,8 @@ export default function EarthResonanceView() {
           onBathymetry={setBathymetry}
           satGroups={satGroups}
           onSatGroup={(id, on) => setSatGroups((prev) => ({ ...prev, [id]: on }))}
+          cloudOpacity={cloudOpacity}
+          onCloudOpacity={setCloudOpacity}
           status={status}
           inspect={inspect}
           hover={hover}
@@ -145,11 +149,11 @@ export default function EarthResonanceView() {
           </div>
         ) : (
           <div className="cavity-label cavity-label--minimal">
-            <span>Orbital cover · live CelesTrak satellites</span>
+            <span>Orbital cover · live satellites, clouds, aurora, EONET</span>
             <b>Schumann values remain reference only · not live</b>
           </div>
         )}
-        <p className="globe-credit">NASA Blue Marble + night lights · ETOPO 2022 relief · USGS / CelesTrak when live · day/night from computed sun position</p>
+        <p className="globe-credit">NASA Blue Marble + night lights · ETOPO 2022 · USGS / CelesTrak / GOES / RainViewer / OVATION / EONET when live · day/night from computed sun position</p>
       </div>
     </HudPanel>
   );
