@@ -12,6 +12,165 @@ function Badge({ mode, unavailable }) {
   return <span className={`te-badge te-badge--${unavailable ? 'unavailable' : mode}`}>{label}</span>;
 }
 
+const ETOPO_URL = 'https://www.ncei.noaa.gov/products/etopo-global-relief-model';
+const OVATION_PAGE = 'https://www.swpc.noaa.gov/products/aurora-30-minute-forecast';
+const USGS_HOME = 'https://earthquake.usgs.gov/earthquakes/map/';
+const EONET_HOME = 'https://eonet.gsfc.nasa.gov/';
+const CELESTRAK_HOME = 'https://celestrak.org/NORAD/elements/';
+
+function stampLabel(value) {
+  if (!value) return null;
+  const utc = formatUtc(value, { seconds: false });
+  const detroit = formatDetroit(value, { seconds: false });
+  if (utc === '—' || detroit === '—') return String(value);
+  return `${utc} · ${detroit}`;
+}
+
+function inspectProvenance(inspect) {
+  if (!inspect) return null;
+  if (inspect.kind === 'earthquake' && inspect.quake) {
+    return {
+      status: 'Live feed · Connected',
+      tone: 'live',
+      source: 'USGS Earthquake Hazards',
+      href: inspect.quake.url || USGS_HOME,
+      fetchedAt: inspect.fetchedAt,
+    };
+  }
+  if (inspect.kind === 'eonet' && inspect.event) {
+    const ev = inspect.event;
+    return {
+      status: 'Live feed · Connected',
+      tone: 'live',
+      source: ev.sourceId || 'NASA EONET',
+      href: ev.sourceUrl || ev.link || EONET_HOME,
+      fetchedAt: inspect.fetchedAt,
+    };
+  }
+  if (inspect.kind === 'satellite') {
+    const norad = inspect.norad;
+    return {
+      status: 'Live feed · Connected',
+      tone: 'live',
+      source: 'CelesTrak GP',
+      href: norad
+        ? `https://celestrak.org/NORAD/elements/gp.php?CATNR=${encodeURIComponent(norad)}&FORMAT=JSON`
+        : CELESTRAK_HOME,
+      extraHref: norad ? `https://www.n2yo.com/satellite/?s=${encodeURIComponent(norad)}` : null,
+      extraLabel: norad ? 'N2YO NORAD record' : null,
+      fetchedAt: inspect.fetchedAt,
+    };
+  }
+  if (inspect.kind === 'flight' && inspect.aircraft) {
+    const hex = inspect.aircraft.hex ? String(inspect.aircraft.hex).toLowerCase() : '';
+    return {
+      status: 'Live via proxy',
+      tone: 'live',
+      source: 'adsb.lol (via True Earth proxy)',
+      href: hex ? `https://globe.adsb.lol/?icao=${encodeURIComponent(hex)}` : 'https://globe.adsb.lol/',
+      fetchedAt: inspect.fetchedAt,
+    };
+  }
+  if (inspect.kind === 'launch' && inspect.launch) {
+    const label = inspect.sourceLabel || launchSourceLabel(inspect.source);
+    return {
+      status: 'Live via proxy',
+      tone: 'live',
+      source: label,
+      href: inspect.launch.url || 'https://ll.thespacedevs.com/2.2.0/launch/upcoming/',
+      fetchedAt: inspect.fetchedAt,
+    };
+  }
+  if (inspect.kind === 'aurora') {
+    return {
+      status: 'Live feed · Connected',
+      tone: 'live',
+      source: 'NOAA SWPC OVATION',
+      href: OVATION_PAGE,
+      fetchedAt: inspect.aurora?.observationTime || inspect.fetchedAt,
+    };
+  }
+  if (inspect.kind === 'volcano') {
+    return {
+      status: 'Observed dataset',
+      tone: 'observed',
+      source: 'NOAA NCEI Global Volcano Location Database',
+      href: 'https://www.ngdc.noaa.gov/hazel/view/hazards/volcano/loc-search',
+      fetchedAt: 'snapshot 2026-12-09',
+    };
+  }
+  if (inspect.kind === 'plate') {
+    return {
+      status: 'Observed dataset',
+      tone: 'observed',
+      source: 'Bird (2003) PB2002 plate boundaries',
+      href: 'https://github.com/fraxen/tectonicplates',
+    };
+  }
+  if (inspect.kind === 'river' || inspect.kind === 'lake') {
+    return {
+      status: 'Observed dataset',
+      tone: 'observed',
+      source: 'Natural Earth 1:50m',
+      href: 'https://www.naturalearthdata.com/',
+    };
+  }
+  if (inspect.kind === 'oscar') {
+    return {
+      status: 'Observed dataset',
+      tone: 'observed',
+      source: 'NOAA OceanWatch OSCAR 2008–2017 mean',
+      href: 'https://oceanwatch.pifsc.noaa.gov/',
+    };
+  }
+  if (inspect.kind === 'current') {
+    return {
+      status: 'Schematic · not live',
+      tone: 'schematic',
+      source: 'Ocean Dynamics Atlas schematic paths',
+      href: null,
+    };
+  }
+  if (inspect.kind === 'wind') {
+    return {
+      status: 'Schematic · not live',
+      tone: 'schematic',
+      source: 'Three-cell teaching model',
+      href: null,
+    };
+  }
+  return {
+    status: inspect.elevationM == null ? 'Observed dataset · unavailable' : 'Observed dataset',
+    tone: inspect.elevationM == null ? 'unavailable' : 'observed',
+    source: 'NOAA NCEI ETOPO 2022',
+    href: ETOPO_URL,
+    fetchedAt: 'baked 2026-12-10',
+  };
+}
+
+function SourceConnection({ inspect }) {
+  const info = inspectProvenance(inspect);
+  if (!info) return null;
+  const stamp = stampLabel(info.fetchedAt);
+  return (
+    <section className="te-source">
+      <b>Source & Connection</b>
+      <span className={`te-source__pill te-source__pill--${info.tone}`}>{info.status}</span>
+      {stamp ? <p className="te-source__stamp">{stamp}</p> : null}
+      <p className="te-source__name">
+        {info.href ? (
+          <a href={info.href} target="_blank" rel="noopener noreferrer">{info.source}</a>
+        ) : info.source}
+      </p>
+      {info.extraHref ? (
+        <p className="te-source__name">
+          <a href={info.extraHref} target="_blank" rel="noopener noreferrer">{info.extraLabel}</a>
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 function InspectBody({
   inspect,
   riding,
@@ -65,7 +224,7 @@ function InspectBody({
           )}
           <small>SGP4 over the next 24 h · passes above 10° elevation. Geometric horizon swath uses live altitude.</small>
         </section>
-        <small>{inspect.source}{inspect.fetchedAt ? ` · elements ${inspect.fetchedAt}` : ''}</small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -84,7 +243,7 @@ function InspectBody({
           <div><dt>Heading</dt><dd>{ac.track != null ? `${Number(ac.track).toFixed(0)}°` : '—'}</dd></div>
           <div><dt>Squawk</dt><dd>{ac.squawk || '—'}</dd></div>
         </dl>
-        <small>Live · adsb.lol{inspect.military ? ' · military' : ' · regional'}{inspect.fetchedAt ? ` · ${inspect.fetchedAt}` : ''}</small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -104,10 +263,7 @@ function InspectBody({
           <div><dt>NET Detroit</dt><dd>{net ? formatDetroit(net, { seconds: false }) : '—'}</dd></div>
           <div><dt>Status</dt><dd>{ln.status || '—'}</dd></div>
         </dl>
-        <small>
-          {inspect.sourceLabel || launchSourceLabel(inspect.source)}
-          {ln.url ? <> · <a href={ln.url} target="_blank" rel="noreferrer">Launch Library</a></> : null}
-        </small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -127,11 +283,7 @@ function InspectBody({
             <div><dt>Magnitude</dt><dd>{ev.magnitudeValue}{ev.magnitudeUnit ? ` ${ev.magnitudeUnit}` : ''}</dd></div>
           ) : null}
         </dl>
-        <small>
-          Live · NASA EONET
-          {ev.link ? <> · <a href={ev.link} target="_blank" rel="noreferrer">EONET event</a></> : null}
-          {ev.sourceUrl ? <> · <a href={ev.sourceUrl} target="_blank" rel="noreferrer">{ev.sourceId || 'Source'}</a></> : null}
-        </small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -146,7 +298,7 @@ function InspectBody({
           <div><dt>Forecast</dt><dd>{inspect.aurora.forecastTime ? formatUtc(inspect.aurora.forecastTime, { seconds: false }) : '—'}</dd></div>
           <div><dt>Lat / lon</dt><dd>{inspect.lat.toFixed(2)}°, {inspect.lon.toFixed(2)}°</dd></div>
         </dl>
-        <small>Live · NOAA SWPC OVATION · observation and forecast times from the grid file</small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -162,10 +314,7 @@ function InspectBody({
           <div><dt>Detroit</dt><dd>{t ? formatDetroit(t, { seconds: false }) : '—'}</dd></div>
           <div><dt>Lat / lon</dt><dd>{inspect.quake.lat.toFixed(2)}°, {inspect.quake.lon.toFixed(2)}°</dd></div>
         </dl>
-        <small>
-          USGS past-day feed
-          {inspect.quake.url ? <> · <a href={inspect.quake.url} target="_blank" rel="noreferrer">USGS event</a></> : null}
-        </small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -181,7 +330,7 @@ function InspectBody({
           <div><dt>Elevation</dt><dd>{v.elevationM != null ? `${Number(v.elevationM).toLocaleString('en-US')} m` : '—'}</dd></div>
           <div><dt>Lat / lon</dt><dd>{v.lat.toFixed(2)}°, {v.lon.toFixed(2)}°</dd></div>
         </dl>
-        <small>{inspect.source}</small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -195,7 +344,7 @@ function InspectBody({
           <div><dt>Model speed</dt><dd>{inspect.plate.speed} mm/yr</dd></div>
           <div><dt>Lat / lon</dt><dd>{inspect.lat.toFixed(2)}°, {inspect.lon.toFixed(2)}°</dd></div>
         </dl>
-        <small>{inspect.source}</small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -208,7 +357,7 @@ function InspectBody({
           <div><dt>Feature</dt><dd>{inspect.river.kind || 'River'}</dd></div>
           <div><dt>Lat / lon</dt><dd>{inspect.lat.toFixed(2)}°, {inspect.lon.toFixed(2)}°</dd></div>
         </dl>
-        <small>{inspect.source}</small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -217,7 +366,7 @@ function InspectBody({
       <>
         <b>{inspect.lake.name}</b>
         <Badge mode="observed" />
-        <small>{inspect.source}</small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -230,7 +379,7 @@ function InspectBody({
           <div><dt>Speed</dt><dd>{inspect.flow.speed.toFixed(2)} m/s</dd></div>
           <div><dt>Bearing</dt><dd>{inspect.flow.bearing.toFixed(0)}°</dd></div>
         </dl>
-        <small>{inspect.source}</small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -239,7 +388,7 @@ function InspectBody({
       <>
         <b>{inspect.current.name}</b>
         <Badge mode="schematic" />
-        <small>{inspect.source}</small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -252,7 +401,7 @@ function InspectBody({
           <div><dt>Cell</dt><dd>{inspect.zone.cell}</dd></div>
           <div><dt>Lat / lon</dt><dd>{inspect.lat.toFixed(2)}°, {inspect.lon.toFixed(2)}°</dd></div>
         </dl>
-        <small>{inspect.source}</small>
+        <SourceConnection inspect={inspect} />
       </>
     );
   }
@@ -265,7 +414,8 @@ function InspectBody({
         <div><dt>ETOPO 2022</dt><dd>{formatElev(inspect.elevationM)}</dd></div>
         {inspect.aurora ? <div><dt>Aurora</dt><dd>{inspect.aurora.probability.toFixed(1)}%</dd></div> : null}
       </dl>
-      <small>Observed · ETOPO 2022 · 0.5° point sample, not a survey-grade elevation.</small>
+      <small>0.5° point sample, not a survey-grade elevation.</small>
+      <SourceConnection inspect={inspect} />
     </>
   );
 }
@@ -475,7 +625,7 @@ export default function TrueEarthControls({
                     </>
                   ) : null}
                   {layer.id === 'clouds' && cloudsDown ? (
-                    <p className="te-meta te-meta--bad">Live clouds / radar unavailable. No cloud shell is drawn.</p>
+                    <p className="te-meta te-meta--bad">Live Cloud Cover unavailable. No cloud shell is drawn.</p>
                   ) : null}
                   {layer.id === 'aurora' && aurora?.status === 'live' ? (
                     <p className="te-meta">
@@ -534,7 +684,7 @@ export default function TrueEarthControls({
 
           {layers.clouds ? (
             <label className="te-slider">
-              <span>Cloud / weather opacity <em>{Math.round((Number(cloudOpacity) || 0) * 100)}%</em></span>
+              <span>Cloud Cover opacity <em>{Math.round((Number(cloudOpacity) || 0) * 100)}%</em></span>
               <input
                 type="range"
                 min="0.1"
