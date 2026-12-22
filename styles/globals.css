@@ -304,7 +304,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ===== True Earth Live Phase 1 ===== */
 .te-shell { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
-.te-panel, .te-inspect, .te-inspect__close { pointer-events: auto; }
+.te-panel, .te-inspect, .te-inspect__close, .te-inspect__min, .te-ride-pill, .te-inspect-chip { pointer-events: auto; }
 .te-panel {
   position: absolute; top: 8px; left: 8px; z-index: 5;
   width: min(280px, calc(100% - 16px)); max-height: calc(100% - 72px);
@@ -347,7 +347,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .te-inspect {
   position: fixed; right: 16px; bottom: 18px; z-index: 28;
   width: min(300px, calc(100vw - 24px)); max-height: min(72vh, 560px); overflow: auto;
-  padding: 10px 12px 12px;
+  padding: 40px 12px 12px;
   border: 1px solid rgba(242, 169, 0, 0.4); border-radius: 10px;
   background: rgba(6, 10, 16, 0.94); color: var(--text);
   pointer-events: auto;
@@ -364,13 +364,38 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .te-pass { margin: 8px 0; padding-top: 8px; border-top: 1px solid var(--line); }
 .te-pass > b { display: block; color: #F2A900; font-size: 12px; margin-bottom: 4px; }
 .te-pass p { margin: 0 0 8px; font-size: 11px; color: var(--text-2); line-height: 1.35; }
-.te-exit-ride {
-  position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
-  z-index: 8; min-height: 44px; padding: 8px 16px;
-  border: 1px solid rgba(242, 169, 0, 0.7); border-radius: 999px;
-  background: rgba(8, 10, 14, 0.88); color: #fff;
-  font-size: 13px; font-weight: 700; letter-spacing: 0.04em;
-  pointer-events: auto;
+.te-ride-pill, .te-inspect-chip {
+  position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%);
+  z-index: 8; display: flex; align-items: center; gap: 6px;
+  max-width: min(520px, calc(100% - 16px)); min-height: 44px; padding: 4px 6px 4px 12px;
+  border: 1px solid rgba(242, 169, 0, 0.55); border-radius: 999px;
+  background: rgba(8, 10, 14, 0.82); backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4);
+  color: #fff; pointer-events: auto;
+}
+.te-ride-pill__label, .te-inspect-chip__expand {
+  min-width: 0; display: flex; align-items: baseline; gap: 6px;
+  overflow: hidden; white-space: nowrap;
+  font-size: 12px; font-weight: 650; letter-spacing: 0.02em; color: #F2A900;
+}
+.te-ride-pill__name, .te-inspect-chip__expand {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.te-ride-pill__alt { flex: none; color: #fff; font-family: var(--font-mono); font-weight: 600; }
+.te-ride-pill__alt::before { content: '·'; margin-right: 6px; color: #F2A900; }
+.te-inspect-chip__expand {
+  border: 0; background: transparent; padding: 8px 4px; min-height: 44px; text-align: left;
+}
+.te-ride-pill__btn, .te-inspect-chip__close {
+  flex: none; min-height: 44px; padding: 6px 10px;
+  border: 1px solid rgba(242, 169, 0, 0.45); border-radius: 999px;
+  background: rgba(242, 169, 0, 0.16); color: #fff;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.03em;
+}
+.te-ride-pill__btn--exit { background: rgba(8, 10, 14, 0.7); color: #F2A900; }
+.te-inspect-chip__close {
+  width: 44px; padding: 0; font-size: 18px; line-height: 1;
 }
 .te-inspect b { display: block; margin-bottom: 4px; color: #F2A900; font-size: 13px; }
 .te-inspect dl { margin: 8px 0; display: grid; gap: 4px; }
@@ -378,10 +403,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .te-inspect dt { color: var(--muted); }
 .te-inspect dd { margin: 0; font-family: var(--font-mono); }
 .te-inspect small { color: var(--muted); font-size: 10px; }
-.te-inspect__close {
-  position: absolute; top: 2px; right: 2px; width: 44px; height: 44px;
+.te-inspect__chrome {
+  position: absolute; top: 2px; right: 2px; display: flex; align-items: center;
+}
+.te-inspect__min, .te-inspect__close {
+  width: 44px; height: 44px;
   border: 0; background: transparent; color: var(--text-2); font-size: 22px;
 }
+.te-inspect__min { font-size: 26px; line-height: 1; }
 .te-inspect a { color: #F2A900; }
 .te-tooltip {
   position: fixed; z-index: 30; pointer-events: none;
@@ -678,6 +707,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .globe-wrap { position: relative; inset: auto; grid-column: 1 / -1; height: 420px; order: -1; }
   .te-panel { top: 8px; width: min(250px, calc(100% - 16px)); max-height: min(280px, calc(100% - 56px)); }
   .te-inspect { right: 8px; bottom: 12px; left: 8px; width: auto; }
+  .te-ride-pill, .te-inspect-chip {
+    position: fixed; left: 50%; bottom: 12px; z-index: 32;
+    max-width: calc(100vw - 16px);
+  }
+  .te-ride-pill__label { font-size: 11px; }
+  .te-ride-pill__btn { padding: 6px 8px; font-size: 10.5px; }
   .earth-toolbar { margin-left: 0; width: 100%; }
   .hud-mode-toggle { grid-column: 1 / -1; justify-self: start; }
   .floating-card, .resonance-mode { position: relative; inset: auto !important; width: auto !important; left: auto !important; }
