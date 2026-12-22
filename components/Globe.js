@@ -84,8 +84,8 @@ void main(){
   float duskKeep = smoothstep(-0.085, 0.03, ndotl);
   if (realSunOn > 0.5) {
     vec3 amber = vec3(1.00, 0.58, 0.16);
-    col += amber * graze * duskKeep * 0.40;
-    col = mix(col, col * vec3(1.16, 0.84, 0.48), graze * duskKeep * 0.52);
+    col += amber * graze * duskKeep * 0.46;
+    col = mix(col, col * vec3(1.14, 0.90, 0.58), graze * duskKeep * 0.38);
   }
   if (realSunOn < 0.5) col = day * (0.42 + 0.7 * clamp(dot(n, normalize(vec3(0.35, 0.55, 0.75))), 0.0, 1.0));
   if (reliefOn > 0.5) {
