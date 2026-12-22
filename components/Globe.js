@@ -69,18 +69,18 @@ void main(){
   float spec = pow(max(dot(Nw, Hw), 0.0), 48.0) * ocean * lambert;
   lit += vec3(0.82, 0.90, 1.0) * spec * 0.48;
   vec3 nightOcean = vec3(0.00035, 0.00055, 0.00115);
-  vec3 nightLand = vec3(0.0014, 0.0019, 0.0030);
+  vec3 nightLand = vec3(0.0007, 0.0009, 0.0015);
   vec3 nightGround = mix(nightLand, nightOcean, ocean);
   float cityWarm = max(0.0, night.r * 1.25 + night.g * 0.55 - night.b * 0.70);
-  float cityMask = smoothstep(0.012, 0.070, cityWarm) * lightsOn;
-  vec3 cityGold = mix(vec3(1.00, 0.667, 0.231), vec3(1.00, 0.812, 0.439), smoothstep(0.04, 0.22, cityWarm));
-  vec3 city = cityGold * cityMask * (2.4 + 3.2 * cityWarm);
+  float cityMask = smoothstep(0.008, 0.050, cityWarm) * lightsOn;
+  vec3 cityGold = mix(vec3(1.00, 0.667, 0.231), vec3(1.00, 0.812, 0.439), smoothstep(0.03, 0.18, cityWarm));
+  vec3 city = cityGold * cityMask * (3.1 + 3.8 * cityWarm);
   vec3 dark = nightGround + city;
   vec3 col = mix(dark, lit, dayMix);
   float graze = exp(-pow(ndotl / 0.068, 2.0));
   if (realSunOn > 0.5) {
     vec3 amber = vec3(1.00, 0.62, 0.20);
-    col += amber * graze * 0.28;
+    col += amber * graze * 0.20;
     col = mix(col, col * vec3(1.12, 0.86, 0.52), graze * 0.35);
   }
   if (realSunOn < 0.5) col = day * (0.42 + 0.7 * clamp(dot(n, normalize(vec3(0.35, 0.55, 0.75))), 0.0, 1.0));
