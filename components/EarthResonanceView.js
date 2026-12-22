@@ -28,6 +28,7 @@ export default function EarthResonanceView() {
   const [satGroups, setSatGroups] = useState(() => Object.fromEntries(SAT_GROUPS.map((g) => [g.id, g.defaultOn])));
   const [status, setStatus] = useState(null);
   const [inspect, setInspect] = useState(null);
+  const [hover, setHover] = useState(null);
   const overlaysHidden = hudMode === 'minimal' || minimized.overlays;
 
   const toolbar = (
@@ -79,6 +80,7 @@ export default function EarthResonanceView() {
             bathymetry={bathymetry}
             satGroups={satGroups}
             onInspect={setInspect}
+            onHover={setHover}
             onStatus={setStatus}
           />
         </div>
@@ -95,6 +97,7 @@ export default function EarthResonanceView() {
           onSatGroup={(id, on) => setSatGroups((prev) => ({ ...prev, [id]: on }))}
           status={status}
           inspect={inspect}
+          hover={hover}
           onClearInspect={() => setInspect(null)}
         />
         {!overlaysHidden ? (

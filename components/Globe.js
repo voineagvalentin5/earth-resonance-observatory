@@ -9,6 +9,9 @@ import {
 import { fetchUsgsDay, fetchCelestrakGroup, SAT_GROUPS } from '../lib/true-earth/feeds';
 import { satrecFromGp, propagateGp, orbitTrack } from '../lib/true-earth/propagate';
 import { CURRENTS, PLATE_COLORS } from '../lib/true-earth/currents';
+import {
+  nearestPlate, nearestRiver, nearestLake, nearestCurrent, oscarAt, windZone, formatElev,
+} from '../lib/true-earth/pick';
 
 function lonLatToVec(lat, lon, r = 1) {
   const [x, y, z] = latLonToXYZ(lat, lon, r);
@@ -108,11 +111,12 @@ export default function Globe({
   bathymetry = true,
   satGroups,
   onInspect,
+  onHover,
   onStatus,
 }) {
   const hostRef = useRef(null);
-  const propsRef = useRef({ layers, exaggeration, bathymetry, satGroups, onInspect, onStatus, onReady });
-  propsRef.current = { layers, exaggeration, bathymetry, satGroups, onInspect, onStatus, onReady };
+  const propsRef = useRef({ layers, exaggeration, bathymetry, satGroups, onInspect, onHover, onStatus, onReady });
+  propsRef.current = { layers, exaggeration, bathymetry, satGroups, onInspect, onHover, onStatus, onReady };
 
   useEffect(() => {
     const host = hostRef.current;
@@ -617,76 +621,221 @@ export default function Globe({
     };
 
     const raycaster = new THREE.Raycaster();
-    raycaster.params.Points.threshold = 0.045;
     const pointer = new THREE.Vector2();
-    let downX = 0; let downY = 0;
-    const markDown = (ev) => { downX = ev.clientX; downY = ev.clientY; host.dataset.userOrbit = '1'; };
-    const pick = (ev) => {
-      const rect = renderer.domElement.getBoundingClientRect();
-      const cx = ev.clientX ?? ev.changedTouches?.[0]?.clientX;
-      const cy = ev.clientY ?? ev.changedTouches?.[0]?.clientY;
-      if (cx == null) return;
-      if (Math.hypot(cx - downX, cy - downY) > 6) return;
+    const highlight = new THREE.Mesh(
+      new THREE.SphereGeometry(0.018, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xF2A900, transparent: true, opacity: 0.9, depthWrite: false }),
+    );
+    highlight.visible = false;
+    highlight.renderOrder = 20;
+    earthGroup.add(highlight);
+    let downX = 0; let downY = 0; let dragging = false;
+    const pickPx = () => (mobile ? 22 : 16);
+    const projectLocal = (x, y, z, rect) => {
+      const tmp = new THREE.Vector3(x, y, z);
+      earthGroup.localToWorld(tmp);
+      tmp.project(camera);
+      if (tmp.z > 1) return null;
+      return {
+        x: (tmp.x * 0.5 + 0.5) * rect.width,
+        y: (-tmp.y * 0.5 + 0.5) * rect.height,
+      };
+    };
+    const nearestScreen = (items, cx, cy, rect, getXYZ) => {
+      let best = null;
+      let bestPx = pickPx();
+      for (const item of items) {
+        const xyz = getXYZ(item);
+        if (!xyz) continue;
+        const p = projectLocal(xyz[0], xyz[1], xyz[2], rect);
+        if (!p) continue;
+        const d = Math.hypot(p.x - (cx - rect.left), p.y - (cy - rect.top));
+        if (d < bestPx) { bestPx = d; best = item; }
+      }
+      return best ? { item: best, px: bestPx } : null;
+    };
+    const kmTolerance = () => {
+      const dist = Math.max(camera.position.length() - 1, 0.08);
+      const kmPerPx = dist * 2 * Math.tan((camera.fov * Math.PI) / 360) / Math.max(host.clientHeight, 1) * 6371;
+      return Math.max(50, kmPerPx * (mobile ? 18 : 12));
+    };
+    const surfaceHit = (cx, cy, rect) => {
       pointer.x = ((cx - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((cy - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
-      if (propsRef.current.layers?.satellites && state.sats.length) {
-        let best = null;
-        let bestPx = 16;
-        const tmp = new THREE.Vector3();
-        state.sats.forEach((sat) => {
-          if (!sat.ok) return;
-          tmp.set(sat.x, sat.y, sat.z);
-          earthGroup.localToWorld(tmp);
-          tmp.project(camera);
-          if (tmp.z > 1) return;
-          const sx = (tmp.x * 0.5 + 0.5) * rect.width;
-          const sy = (-tmp.y * 0.5 + 0.5) * rect.height;
-          const d = Math.hypot(sx - (cx - rect.left), sy - (cy - rect.top));
-          if (d < bestPx) { bestPx = d; best = sat; }
-        });
-        if (best) {
-          state.selected = best;
-          const live = propagateGp(state.satrecs.get(best.norad), new Date()) || best;
-          propsRef.current.onInspect?.({
-            kind: 'satellite',
-            name: best.name,
-            norad: best.norad,
-            altKm: live.altKm,
-            speedKmS: live.speedKmS,
-            lat: live.lat,
-            lon: live.lon,
-            group: best.group,
-            fetchedAt: state.feed.celestrak.fetchedAt,
-            source: 'CelesTrak GP + satellite.js SGP4',
-          });
-          return;
-        }
-      }
-      state.selected = null;
       const earthHits = raycaster.intersectObject(earth);
-      if (!earthHits.length) return;
+      if (!earthHits.length) return null;
       const local = earthGroup.worldToLocal(earthHits[0].point.clone());
-      const ll = xyzToLatLon(local.x, local.y, local.z);
-      const elev = state.etopo ? elevationAt(state.etopo, ll.lat, ll.lon) : null;
-      let nearestQuake = null;
-      if (propsRef.current.layers?.earthquakes && state.usgs?.ok) {
-        let best = 80;
-        for (const q of state.usgs.events) {
-          const d = distanceKm(ll.lat, ll.lon, q.lat, q.lon);
-          if (d < best) { best = d; nearestQuake = q; }
+      return xyzToLatLon(local.x, local.y, local.z);
+    };
+    const resolveHit = (cx, cy) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      const L = propsRef.current.layers || {};
+      const markerHits = [];
+      if (L.satellites && state.sats.length) {
+        const satHit = nearestScreen(state.sats.filter((s) => s.ok), cx, cy, rect, (s) => [s.x, s.y, s.z]);
+        if (satHit) markerHits.push({ kind: 'satellite', ...satHit });
+      }
+      if (L.earthquakes && state.usgs?.ok) {
+        const quakeHit = nearestScreen(state.usgs.events, cx, cy, rect, (q) => latLonToXYZ(q.lat, q.lon, radiusFn(q.lat, q.lon)));
+        if (quakeHit) markerHits.push({ kind: 'earthquake', ...quakeHit });
+      }
+      if (L.volcanoes && state.volcanoes?.volcanoes) {
+        const volcHit = nearestScreen(state.volcanoes.volcanoes, cx, cy, rect, (v) => latLonToXYZ(v[0], v[1], radiusFn(v[0], v[1])));
+        if (volcHit) markerHits.push({ kind: 'volcano', ...volcHit });
+      }
+      markerHits.sort((a, b) => a.px - b.px);
+      const marker = markerHits[0];
+      if (marker?.kind === 'satellite') {
+        const sat = marker.item;
+        const live = propagateGp(state.satrecs.get(sat.norad), new Date()) || sat;
+        return {
+          kind: 'satellite',
+          name: sat.name,
+          norad: sat.norad,
+          group: sat.group,
+          altKm: live.altKm,
+          speedKmS: live.speedKmS,
+          lat: live.lat,
+          lon: live.lon,
+          fetchedAt: state.feed.celestrak.fetchedAt,
+          source: 'CelesTrak GP + satellite.js SGP4',
+          badge: 'live',
+          highlight: [live.x, live.y, live.z],
+        };
+      }
+      const ll = surfaceHit(cx, cy, rect);
+      if (!ll && !marker) return null;
+      const elev = ll && state.etopo ? elevationAt(state.etopo, ll.lat, ll.lon) : null;
+      const tol = kmTolerance();
+      if (marker?.kind === 'earthquake') {
+        const q = marker.item;
+        return {
+          kind: 'earthquake',
+          quake: q,
+          lat: q.lat,
+          lon: q.lon,
+          elevationM: elev,
+          badge: 'live',
+          source: state.usgs.source,
+          fetchedAt: state.usgs.fetchedAt,
+          highlight: latLonToXYZ(q.lat, q.lon, radiusFn(q.lat, q.lon)),
+        };
+      }
+      if (marker?.kind === 'volcano') {
+        const v = marker.item;
+        return {
+          kind: 'volcano',
+          volcano: {
+            lat: v[0], lon: v[1], elevationM: v[2], name: v[3], country: v[4], type: v[5], dating: v[6], recency: v[7],
+          },
+          lat: v[0],
+          lon: v[1],
+          badge: 'observed',
+          source: 'NOAA NCEI Global Volcano Location Database · snapshot 2026-12-09',
+          highlight: latLonToXYZ(v[0], v[1], radiusFn(v[0], v[1])),
+        };
+      }
+      if (!ll) return null;
+      if (L.plates && state.plates) {
+        const plate = nearestPlate(ll.lat, ll.lon, state.plates, tol);
+        if (plate) {
+          return {
+            kind: 'plate', plate, lat: ll.lat, lon: ll.lon, elevationM: elev, badge: 'observed',
+            source: 'Bird (2003) PB2002', highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+          };
         }
       }
-      propsRef.current.onInspect?.({
-        kind: nearestQuake ? 'earthquake' : 'surface',
+      if (L.water && state.water) {
+        const river = nearestRiver(ll.lat, ll.lon, state.water, tol);
+        if (river) {
+          return {
+            kind: 'river', river, lat: ll.lat, lon: ll.lon, elevationM: elev, badge: 'observed',
+            source: 'Natural Earth 1:50m', highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+          };
+        }
+        const lake = nearestLake(ll.lat, ll.lon, state.water, tol);
+        if (lake) {
+          return {
+            kind: 'lake', lake, lat: ll.lat, lon: ll.lon, elevationM: elev, badge: 'observed',
+            source: 'Natural Earth 1:50m', highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+          };
+        }
+      }
+      if (L.oscar && state.oscar) {
+        const flow = oscarAt(state.oscar, ll.lat, ll.lon);
+        if (flow) {
+          return {
+            kind: 'oscar', flow, lat: ll.lat, lon: ll.lon, elevationM: elev, badge: 'observed',
+            source: 'OSCAR 2008–2017 mean · 1°', highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+          };
+        }
+      }
+      if (L.currents) {
+        const current = nearestCurrent(ll.lat, ll.lon, Math.max(tol, 180));
+        if (current) {
+          return {
+            kind: 'current', current, lat: ll.lat, lon: ll.lon, elevationM: elev, badge: 'schematic',
+            source: 'Ocean Dynamics Atlas schematic paths', highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+          };
+        }
+      }
+      if (L.winds) {
+        const zone = windZone(ll.lat);
+        return {
+          kind: 'wind', zone, lat: ll.lat, lon: ll.lon, elevationM: elev, badge: 'schematic',
+          source: 'Three-cell teaching model · not live weather', highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+        };
+      }
+      return {
+        kind: 'surface',
         lat: ll.lat,
         lon: ll.lon,
         elevationM: elev,
-        quake: nearestQuake,
-        etopo: state.feed.etopo,
-      });
+        elevLabel: formatElev(elev),
+        badge: elev == null ? 'unavailable' : 'observed',
+        source: 'NOAA NCEI ETOPO 2022 · 0.5° point sample',
+        highlight: latLonToXYZ(ll.lat, ll.lon, radiusFn(ll.lat, ll.lon)),
+      };
     };
+    const setHighlight = (hit) => {
+      if (!hit?.highlight) { highlight.visible = false; return; }
+      highlight.position.set(hit.highlight[0], hit.highlight[1], hit.highlight[2]);
+      highlight.visible = true;
+    };
+    const markDown = (ev) => {
+      downX = ev.clientX; downY = ev.clientY; dragging = false; host.dataset.userOrbit = '1';
+    };
+    const onMove = (ev) => {
+      if (ev.buttons) {
+        if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 5) dragging = true;
+        return;
+      }
+      const hit = resolveHit(ev.clientX, ev.clientY);
+      renderer.domElement.style.cursor = hit && hit.kind !== 'surface' ? 'pointer' : (hit ? 'pointer' : 'grab');
+      setHighlight(hit);
+      propsRef.current.onHover?.(hit ? { ...hit, clientX: ev.clientX, clientY: ev.clientY } : null);
+    };
+    const onLeave = () => {
+      renderer.domElement.style.cursor = 'grab';
+      if (!state.selected) highlight.visible = false;
+      propsRef.current.onHover?.(null);
+    };
+    const pick = (ev) => {
+      const cx = ev.clientX ?? ev.changedTouches?.[0]?.clientX;
+      const cy = ev.clientY ?? ev.changedTouches?.[0]?.clientY;
+      if (cx == null) return;
+      if (dragging || Math.hypot(cx - downX, cy - downY) > 5) return;
+      const hit = resolveHit(cx, cy);
+      if (!hit) return;
+      state.selected = hit.kind === 'satellite' ? { norad: hit.norad } : hit;
+      setHighlight(hit);
+      propsRef.current.onInspect?.(hit);
+    };
+    renderer.domElement.style.cursor = 'grab';
     renderer.domElement.addEventListener('pointerdown', markDown);
+    renderer.domElement.addEventListener('pointermove', onMove);
+    renderer.domElement.addEventListener('pointerleave', onLeave);
     renderer.domElement.addEventListener('pointerup', pick);
 
     const resize = () => {
@@ -739,6 +888,10 @@ export default function Globe({
       io.disconnect();
       renderer.domElement.removeEventListener('pointerup', pick);
       renderer.domElement.removeEventListener('pointerdown', markDown);
+      renderer.domElement.removeEventListener('pointermove', onMove);
+      renderer.domElement.removeEventListener('pointerleave', onLeave);
+      highlight.geometry.dispose();
+      highlight.material.dispose();
       controls.dispose();
       earthGeo.dispose();
       earth.material.dispose();
