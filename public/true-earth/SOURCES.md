@@ -18,7 +18,7 @@ Phase 2 live layers (browser-fetched, CORS `*`):
 | Layer | Source | Notes |
 | --- | --- | --- |
 | Clouds / weather | NOAA STAR GOES-19 East and GOES-18 West GeoColor; RainViewer radar tiles from `https://api.rainviewer.com/public/weather-maps.json` | RainViewer satellite infrared is discontinued on the free API (`satellite.infrared` is empty as of the 22 Dec 2026 check). Credit RainViewer with a link. |
-| Aurora oval | NOAA SWPC `ovation_aurora_latest.json` full grid | Observation and forecast timestamps come from the file. |
+| Aurora oval | NOAA SWPC `ovation_aurora_latest.json` full grid | Observation and forecast timestamps come from the file. The globe draws the live probabilities as volumetric curtains; coverage and intensity still come from that grid. |
 | Earth events | NASA EONET v3 `api/v3/events?status=open` | JSON body; default Content-Type may be `application/rss+xml`. Filter: wildfires, severe storms, volcanoes, dust/haze, sea/lake ice. |
 
 Phase 3 live layers (browser-fetched, CORS `*`):
