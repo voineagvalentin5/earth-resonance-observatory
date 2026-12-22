@@ -30,18 +30,22 @@ function lonLatToVec(lat, lon, r = 1) {
 
 const earthVert = `
 varying vec2 vUv; varying vec3 vObjN; varying vec3 vViewN; varying vec3 vPos;
+varying vec3 vWorldN; varying vec3 vWorldPos;
 void main(){
   vUv = uv; vPos = position;
   vObjN = normalize(normal);
   vViewN = normalize(normalMatrix * normal);
+  vWorldN = normalize(mat3(modelMatrix) * normal);
+  vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);
 }`;
 
 const earthFrag = `
 uniform sampler2D dayMap; uniform sampler2D nightMap; uniform sampler2D bathyMap;
-uniform vec3 sunDir; uniform float imageryOn; uniform float bathyOn; uniform float reliefOn;
+uniform vec3 sunDir; uniform vec3 sunDirWorld; uniform float imageryOn; uniform float bathyOn; uniform float reliefOn;
 uniform float realSunOn;
 varying vec2 vUv; varying vec3 vObjN; varying vec3 vViewN; varying vec3 vPos;
+varying vec3 vWorldN; varying vec3 vWorldPos;
 void main(){
   vec3 day = texture2D(dayMap, vUv).rgb;
   vec3 night = texture2D(nightMap, vUv).rgb;
@@ -53,30 +57,34 @@ void main(){
     night = mix(night, bt.rgb * 0.55, bt.a * ocean * 0.85);
   }
   vec3 n = normalize(vObjN);
-  float c = dot(n, normalize(sunDir));
-  float dayMix = realSunOn > 0.5 ? smoothstep(-0.22, 0.32, c) : 1.0;
-  float lightsOn = realSunOn > 0.5 ? (1.0 - smoothstep(-0.40, -0.14, c)) : 0.0;
-  vec3 lit = day * (0.18 + 1.05 * clamp(c, 0.0, 1.0));
-  vec3 twilightGround = day * vec3(0.34, 0.30, 0.28) + vec3(0.03, 0.025, 0.04);
-  vec3 dark = night * vec3(1.15, 1.05, 0.95) * 0.95 * lightsOn;
-  vec3 nightBase = mix(twilightGround * 0.42, dark + twilightGround * 0.08, lightsOn);
-  vec3 duskBand = mix(nightBase, lit, dayMix);
-  float graze = exp(-pow(c / 0.15, 2.0));
-  float deepTwilight = smoothstep(0.18, -0.06, c) * (1.0 - smoothstep(-0.10, -0.34, c));
-  vec3 duskTint = vec3(0.86, 0.52, 0.34);
-  vec3 twilightBlue = vec3(0.16, 0.24, 0.42);
-  vec3 col = duskBand;
+  vec3 Lobj = normalize(sunDir);
+  float ndotl = dot(n, Lobj);
+  float lambert = clamp(ndotl, 0.0, 1.0);
+  float dayMix = realSunOn > 0.5 ? smoothstep(-0.08, 0.14, ndotl) : 1.0;
+  float lightsOn = realSunOn > 0.5 ? (1.0 - smoothstep(-0.05, 0.02, ndotl)) : 0.0;
+  vec3 lit = day * (0.10 + 1.18 * lambert);
+  vec3 Nw = normalize(vWorldN);
+  vec3 Vw = normalize(cameraPosition - vWorldPos);
+  vec3 Lw = normalize(sunDirWorld);
+  vec3 Hw = normalize(Lw + Vw);
+  float spec = pow(max(dot(Nw, Hw), 0.0), 56.0) * ocean * lambert;
+  lit += vec3(0.78, 0.88, 1.0) * spec * 0.42;
+  vec3 nightGround = day * 0.045 * vec3(0.42, 0.48, 0.62);
+  vec3 city = night * vec3(1.22, 1.10, 0.92) * 1.18 * lightsOn;
+  vec3 dark = nightGround + city;
+  vec3 col = mix(dark, lit, dayMix);
+  float graze = exp(-pow(ndotl / 0.065, 2.0));
   if (realSunOn > 0.5) {
-    col = mix(col, col * vec3(1.06, 0.86, 0.72) + duskTint * 0.07, graze * 0.42);
-    col = mix(col, mix(col, twilightBlue, 0.22), deepTwilight * 0.55);
+    col += vec3(0.22, 0.34, 0.52) * graze * 0.07;
+    col += vec3(0.62, 0.38, 0.22) * graze * 0.045;
   }
   if (realSunOn < 0.5) col = day * (0.42 + 0.7 * clamp(dot(n, normalize(vec3(0.35, 0.55, 0.75))), 0.0, 1.0));
   if (reliefOn > 0.5) {
     float hill = clamp(dot(n, normalize(sunDir + vec3(0.15, 0.35, 0.2))) * 0.65 + 0.45, 0.35, 1.25);
-    col *= hill;
+    col *= mix(1.0, hill, dayMix);
   }
   float rim = pow(1.0 - max(dot(vViewN, vec3(0.0,0.0,1.0)), 0.0), 2.6);
-  col += vec3(0.30, 0.55, 1.0) * rim * (0.10 + 0.42 * dayMix);
+  col += vec3(0.30, 0.55, 1.0) * rim * (0.04 + 0.38 * dayMix);
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
 }`;
@@ -94,14 +102,14 @@ varying vec3 vN; varying vec3 vWorldN;
 void main(){
   float fresnel = pow(0.68 - dot(vN, vec3(0.0,0.0,1.0)), 3.2);
   float sunLit = dot(normalize(vWorldN), normalize(sunDirWorld));
-  float dayLimb = realSunOn > 0.5 ? smoothstep(-0.28, 0.38, sunLit) : 1.0;
-  float dusk = realSunOn > 0.5 ? exp(-pow(sunLit / 0.20, 2.0)) : 0.0;
+  float dayLimb = realSunOn > 0.5 ? smoothstep(-0.10, 0.18, sunLit) : 1.0;
+  float dusk = realSunOn > 0.5 ? exp(-pow(sunLit / 0.09, 2.0)) : 0.0;
   vec3 sunColor = vec3(0.52, 0.76, 1.0);
-  vec3 nightColor = vec3(0.07, 0.12, 0.24);
-  vec3 duskColor = vec3(0.78, 0.46, 0.32);
+  vec3 nightColor = vec3(0.015, 0.025, 0.05);
+  vec3 duskColor = vec3(0.62, 0.42, 0.30);
   vec3 col = mix(nightColor, sunColor, dayLimb);
-  col = mix(col, duskColor, dusk * 0.48);
-  float intensity = fresnel * (0.16 + 1.02 * dayLimb + 0.20 * dusk);
+  col = mix(col, duskColor, dusk * 0.28);
+  float intensity = fresnel * (0.05 + 1.12 * dayLimb + 0.12 * dusk);
   gl_FragColor = vec4(col, 1.0) * intensity;
 }`;
 
@@ -120,14 +128,15 @@ void main(){
   if (tex.a < 0.012) discard;
   vec3 n = normalize(vObjN);
   float c = dot(n, normalize(sunDir));
-  float dayMix = realSunOn > 0.5 ? smoothstep(-0.22, 0.32, c) : 1.0;
-  float graze = realSunOn > 0.5 ? exp(-pow(c / 0.16, 2.0)) : 0.0;
-  vec3 dayCloud = tex.rgb;
-  vec3 nightCloud = tex.rgb * vec3(0.20, 0.24, 0.34);
-  vec3 duskCloud = tex.rgb * vec3(1.04, 0.80, 0.64);
+  float lambert = clamp(c, 0.0, 1.0);
+  float dayMix = realSunOn > 0.5 ? smoothstep(-0.08, 0.14, c) : 1.0;
+  float graze = realSunOn > 0.5 ? exp(-pow(c / 0.07, 2.0)) : 0.0;
+  vec3 dayCloud = tex.rgb * (0.28 + 0.86 * lambert);
+  vec3 nightCloud = tex.rgb * vec3(0.045, 0.050, 0.062);
+  vec3 duskCloud = tex.rgb * vec3(0.92, 0.78, 0.66);
   vec3 col = mix(nightCloud, dayCloud, dayMix);
-  col = mix(col, duskCloud, graze * 0.38);
-  float a = tex.a * opacity * mix(0.42, 1.0, dayMix);
+  col = mix(col, duskCloud, graze * 0.22);
+  float a = tex.a * opacity * mix(0.55, 1.0, dayMix);
   gl_FragColor = vec4(col, a);
   #include <colorspace_fragment>
 }`;
@@ -240,6 +249,7 @@ export default function Globe({
       nightMap: { value: tex('/textures/earth-night-2048.jpg') },
       bathyMap: { value: blankBathy },
       sunDir: { value: new THREE.Vector3(1, 0, 0) },
+      sunDirWorld: { value: new THREE.Vector3(1, 0, 0) },
       imageryOn: { value: 1 },
       bathyOn: { value: 1 },
       reliefOn: { value: 1 },
@@ -1710,7 +1720,8 @@ export default function Globe({
         atmoUniforms.realSunOn.value = uniforms.realSunOn.value;
       }
       earthGroup.updateMatrixWorld();
-      atmoUniforms.sunDirWorld.value.copy(uniforms.sunDir.value).transformDirection(earthGroup.matrixWorld);
+      uniforms.sunDirWorld.value.copy(uniforms.sunDir.value).transformDirection(earthGroup.matrixWorld);
+      atmoUniforms.sunDirWorld.value.copy(uniforms.sunDirWorld.value);
       atmoUniforms.realSunOn.value = uniforms.realSunOn.value;
       applyRideCamera();
       if (!state.riding) controls.update();
