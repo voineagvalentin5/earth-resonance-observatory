@@ -21,4 +21,12 @@ Phase 2 live layers (browser-fetched, CORS `*`):
 | Aurora oval | NOAA SWPC `ovation_aurora_latest.json` full grid | Observation and forecast timestamps come from the file. |
 | Earth events | NASA EONET v3 `api/v3/events?status=open` | JSON body; default Content-Type may be `application/rss+xml`. Filter: wildfires, severe storms, volcanoes, dust/haze, sea/lake ice. |
 
+Phase 3 live layers (browser-fetched, CORS `*`):
+
+| Layer | Source | Notes |
+| --- | --- | --- |
+| Military / regional flights | `https://true-earth-feeds.voineagvalentin5.workers.dev/flights/military` and `/flights/area` | Worker caches 15 s; the globe refreshes no faster than 25 s. Payload source is `adsb.lol`. `alt_baro` may be feet or `"ground"`. |
+| Rocket launches | `https://true-earth-feeds.voineagvalentin5.workers.dev/launches/upcoming` | Show the Worker `source` string. If it contains `lldev`, label **Launch Library 2 (dev mirror)**. Hide NET times more than 2 h in the past. |
+| Esri World Imagery | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}` | Keyless, CORS `*`. Credit Esri, Maxar, Earthstar Geographics, and the GIS User Community. |
+
 ETOPO 0.5° point samples can miss narrow trenches and seamounts. The grid’s deepest value is 10,511 m; Challenger Deep is about 10,935 m.

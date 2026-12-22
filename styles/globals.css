@@ -346,9 +346,30 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .te-sats legend { color: #F2A900; font-size: 11px; padding: 0; }
 .te-inspect {
   position: fixed; right: 16px; bottom: 18px; z-index: 28;
-  width: min(260px, calc(100vw - 24px)); padding: 10px 12px;
+  width: min(300px, calc(100vw - 24px)); max-height: min(72vh, 560px); overflow: auto;
+  padding: 10px 12px 12px;
   border: 1px solid rgba(242, 169, 0, 0.4); border-radius: 10px;
   background: rgba(6, 10, 16, 0.94); color: var(--text);
+  pointer-events: auto;
+}
+.te-inspect__actions, .te-scan { display: grid; gap: 8px; margin: 8px 0; }
+.te-btn {
+  min-height: 44px; padding: 8px 12px;
+  border: 1px solid rgba(242, 169, 0, 0.55); border-radius: 8px;
+  background: rgba(242, 169, 0, 0.16); color: #fff;
+  font-size: 12px; font-weight: 650;
+}
+.te-btn--ghost { background: rgba(8, 10, 14, 0.82); color: #F2A900; }
+.te-btn:disabled { opacity: 0.6; }
+.te-pass { margin: 8px 0; padding-top: 8px; border-top: 1px solid var(--line); }
+.te-pass > b { display: block; color: #F2A900; font-size: 12px; margin-bottom: 4px; }
+.te-pass p { margin: 0 0 8px; font-size: 11px; color: var(--text-2); line-height: 1.35; }
+.te-exit-ride {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+  z-index: 8; min-height: 44px; padding: 8px 16px;
+  border: 1px solid rgba(242, 169, 0, 0.7); border-radius: 999px;
+  background: rgba(8, 10, 14, 0.88); color: #fff;
+  font-size: 13px; font-weight: 700; letter-spacing: 0.04em;
   pointer-events: auto;
 }
 .te-inspect b { display: block; margin-bottom: 4px; color: #F2A900; font-size: 13px; }
@@ -751,6 +772,32 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .cavity-label--minimal { top: 10px; }
 .space-field.overlays-hidden .globe-wrap { inset: 4% 8% 8%; }
+
+@media (max-width: 700px) {
+  .observatory-shell.is-minimal .cavity-label--minimal {
+    top: 8px;
+    left: auto;
+    right: 8px;
+    transform: none;
+    max-width: min(210px, calc(100% - 16px));
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: rgba(4, 8, 14, 0.88);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(242, 169, 0, 0.28);
+    text-align: right;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+  }
+  .observatory-shell.is-minimal .cavity-label--minimal span,
+  .observatory-shell.is-minimal .cavity-label--minimal b {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .observatory-shell.is-minimal .cavity-label--minimal span { font-size: 10px; letter-spacing: 0.04em; }
+  .observatory-shell.is-minimal .cavity-label--minimal b { font-size: 9.5px; }
+}
 
 @media (max-width: 700px) {
   .observatory-shell.is-minimal .observatory-grid {
