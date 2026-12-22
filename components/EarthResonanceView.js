@@ -2,8 +2,11 @@ import React, { useState } from 'react';
 import dynamic from 'next/dynamic';
 import HudPanel from './HudPanel';
 import LiveValue, { LiveDot } from './LiveValue';
+import TrueEarthControls from './TrueEarthControls';
 import { useStore } from '../stores/useStore';
 import { fmt, signed, fmtTemp } from '../lib/format';
+import { DEFAULT_LAYERS } from '../lib/true-earth/catalog';
+import { SAT_GROUPS } from '../lib/true-earth/feeds';
 
 const Globe = dynamic(() => import('./Globe'), { ssr: false });
 
@@ -16,13 +19,43 @@ export default function EarthResonanceView() {
   const aurora = payload?.latest?.aurora;
   const [ready, setReady] = useState(false);
   const live = !!payload;
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [layers, setLayers] = useState(DEFAULT_LAYERS);
+  const [exaggeration, setExaggeration] = useState(24);
+  const [bathymetry, setBathymetry] = useState(true);
+  const [satGroups, setSatGroups] = useState(() => Object.fromEntries(SAT_GROUPS.map((g) => [g.id, g.defaultOn])));
+  const [status, setStatus] = useState(null);
+  const [inspect, setInspect] = useState(null);
 
   return (
-    <HudPanel id="2" title="3D EARTH RESONANCE VIEW" className="earth-panel">
+    <HudPanel id="2" title="3D EARTH RESONANCE VIEW" className="earth-panel" aside={<span className="title-sub">True Earth Live · Phase 1 preview</span>}>
       <div className="space-field">
         <div className={`globe-wrap ${ready ? 'ready' : ''}`}>
-          <Globe onReady={() => setReady(true)} />
+          <Globe
+            onReady={() => setReady(true)}
+            layers={layers}
+            exaggeration={exaggeration}
+            bathymetry={bathymetry}
+            satGroups={satGroups}
+            onInspect={setInspect}
+            onStatus={setStatus}
+          />
         </div>
+        <TrueEarthControls
+          open={panelOpen}
+          onToggleOpen={() => setPanelOpen((v) => !v)}
+          layers={layers}
+          onLayer={(id, on) => setLayers((prev) => ({ ...prev, [id]: on }))}
+          exaggeration={exaggeration}
+          onExaggeration={setExaggeration}
+          bathymetry={bathymetry}
+          onBathymetry={setBathymetry}
+          satGroups={satGroups}
+          onSatGroup={(id, on) => setSatGroups((prev) => ({ ...prev, [id]: on }))}
+          status={status}
+          inspect={inspect}
+          onClearInspect={() => setInspect(null)}
+        />
         <div className="cavity-label">
           <span>Schumann Cavity</span>
           <b>Reference only · not live</b>
@@ -58,7 +91,7 @@ export default function EarthResonanceView() {
             <p key={hz} title={labels[i] || ''}><span className={`dot d${i}`}></span>{hz.toFixed(2)}</p>
           ))}
         </div>
-        <p className="globe-credit">NASA Blue Marble + night lights · day/night from computed sun position · not a live image</p>
+        <p className="globe-credit">NASA Blue Marble + night lights · ETOPO 2022 relief · USGS / CelesTrak when live · day/night from computed sun position</p>
       </div>
     </HudPanel>
   );

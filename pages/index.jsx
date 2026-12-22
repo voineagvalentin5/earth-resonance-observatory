@@ -65,7 +65,8 @@ export default function Home() {
           <b className="src-live">NOAA SWPC: Kp, solar wind, GOES X-ray / protons / electrons, OVATION (live)</b>
           <b className="src-off">Schumann: SOS-70 Tomsk spectrogram (image only)</b>
           <b className="src-off">Lightning: no live feed</b>
-          <b className="src-off">Globe: NASA imagery (decorative)</b>
+          <b className="src-off">Globe: NASA imagery · ETOPO 2022 relief (observed)</b>
+          <b className="src-live">USGS earthquakes · CelesTrak satellites (live when reachable)</b>
           <em>Poll: 60 s</em>
           <em>Last data {formatUtc(dataTime, { seconds: false }).replace(/ \d{4} /, ' ')} · {formatDetroit(dataTime, { seconds: false }).replace(/, \d{4},/, ',')}</em>
           <em className={`feed-pill ${status}`}>{status === 'live' ? 'Feeds OK' : status === 'stale' ? 'Stale' : status === 'loading' ? 'Loading' : 'Error'}{error ? ` — ${error}` : ''}{payload?.feedStatus ? ` (${payload.feedStatus.ok}/${payload.feedStatus.total})` : ''}</em>

@@ -1,0 +1,13 @@
+{
+ "file": "etopo2022_30m.i16",
+ "type": "int16-le metres (negative = below sea level)",
+ "width": 720,
+ "height": 360,
+ "lat0": 89.50833333333333,
+ "dlat": -0.5,
+ "lon0": 0.008333333333325754,
+ "dlon": 0.5,
+ "min": -10511,
+ "max": 6734,
+ "sha256": "78006d440291a6a0b8e70e63ad75d9bdd253923ed6c3abed55b2de1f5db60d77"
+}

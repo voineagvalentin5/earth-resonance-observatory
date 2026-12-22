@@ -1,0 +1,16 @@
+# True Earth Live — bundled Earth Atlas data
+
+These files are copied from Hive Academy Earth Atlas (`voineagvalentin5/hive-academy`, commit `82aaa2182020140d63c80f083dc3134115aa5af4`, path `science/earth/data/`). They are served same-origin from this site. Runtime fetches of CelesTrak and USGS are separate live feeds and are labelled Live.
+
+| File | What | Source | Licence |
+| --- | --- | --- | --- |
+| `ocean/etopo2022_30m.i16` + `.json` | Land height and seafloor depth, Int16 metres, 720×360, 0.5° point samples | NOAA NCEI ETOPO 2022 60″ ice-surface relief, doi:10.25921/fd45-gt74, baked 2026-12-10 | Public domain (U.S. Government) |
+| `ocean/oscar_2008_2017_mean_1deg.i16` + `.json` | Mean surface currents 2008–2017, Int16 cm/s, 1° | ESR/NASA OSCAR via NOAA OceanWatch ERDDAP, baked 2026-12-10 | Free use and redistribution (OSCAR/ERDDAP terms) |
+| `plates.json` | PB2002 plate boundaries | Bird (2003); GeoJSON by Hugo Ahlenius / Nordpil | ODC-BY 1.0 |
+| `volcanoes.json` | Global volcano locations, snapshot 2026-12-09 | NOAA NCEI / WDS Global Volcano Location Database | Public domain |
+| `water.json` | Rivers and lakes | Natural Earth 1:50m v5 | Public domain |
+| `earthquakes.json` | Significant earthquakes 1990 → snapshot 2026-12-09 | USGS ANSS ComCat, significance ≥ 600 | Public domain |
+
+The live earthquake layer prefers the USGS M2.5+ past-day GeoJSON feed. If that feed cannot be reached, the layer reports unavailable and does not invent events. The bundled snapshot is not shown as live.
+
+ETOPO 0.5° point samples can miss narrow trenches and seamounts. The grid’s deepest value is 10,511 m; Challenger Deep is about 10,935 m.
