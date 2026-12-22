@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import HudPanel from './HudPanel';
 import LiveValue, { LiveDot } from './LiveValue';
-import TrueEarthControls from './TrueEarthControls';
+import TrueEarthControls, { inspectTitle } from './TrueEarthControls';
 import { useStore } from '../stores/useStore';
 import { useLayout } from '../stores/useLayout';
 import { fmt, signed, fmtTemp } from '../lib/format';
@@ -34,23 +35,54 @@ export default function EarthResonanceView() {
   const [inspect, setInspect] = useState(null);
   const [hover, setHover] = useState(null);
   const [rideNorad, setRideNorad] = useState(null);
+  const [inspectCollapsed, setInspectCollapsed] = useState(false);
+  const [rideLive, setRideLive] = useState(null);
   const [observer, setObserver] = useState(DEFAULT_OBSERVER);
   const [pass, setPass] = useState(null);
   const [locating, setLocating] = useState(false);
   const globeApi = useRef(null);
   const overlaysHidden = hudMode === 'minimal' || minimized.overlays;
   const riding = !!(rideNorad && inspect?.kind === 'satellite' && inspect.norad === rideNorad);
+  const [phoneUi, setPhoneUi] = useState(false);
+  const rideAltKm = rideLive?.altKm ?? inspect?.altKm;
+  const rideAltLabel = Number.isFinite(rideAltKm) ? `${Math.round(rideAltKm)} km` : 'altitude unavailable';
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 700px)');
+    const sync = () => setPhoneUi(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  const stopRide = () => {
+    setRideNorad(null);
+    setRideLive(null);
+    globeApi.current?.stopRide?.();
+    setInspectCollapsed(false);
+  };
 
   useEffect(() => {
     const onKey = (ev) => {
-      if (ev.key === 'Escape' && rideNorad) {
-        setRideNorad(null);
-        globeApi.current?.stopRide?.();
-      }
+      if (ev.key === 'Escape' && rideNorad) stopRide();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [rideNorad]);
+
+  useEffect(() => {
+    if (!riding) {
+      setRideLive(null);
+      return undefined;
+    }
+    const tick = () => {
+      const live = globeApi.current?.getLiveSat?.(rideNorad);
+      if (live?.ok) setRideLive(live);
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [riding, rideNorad]);
 
   useEffect(() => {
     if (inspect?.kind !== 'satellite') {
@@ -84,12 +116,12 @@ export default function EarthResonanceView() {
   const toggleRide = () => {
     if (inspect?.kind !== 'satellite') return;
     if (rideNorad === inspect.norad) {
-      setRideNorad(null);
-      globeApi.current?.stopRide?.();
+      stopRide();
       return;
     }
     setLayers((prev) => ({ ...prev, satellites: true }));
     setRideNorad(inspect.norad);
+    setInspectCollapsed(true);
   };
 
   const useMyLocation = () => {
@@ -168,17 +200,61 @@ export default function EarthResonanceView() {
             regionalCenter={regionalCenter}
             rideNorad={rideNorad}
             apiRef={globeApi}
-            onInspect={setInspect}
+            onInspect={(hit) => {
+              setInspect(hit);
+              setInspectCollapsed(false);
+            }}
             onHover={setHover}
             onStatus={setStatus}
-            onRideEnded={() => setRideNorad(null)}
+            onRideEnded={() => {
+              setRideNorad(null);
+              setRideLive(null);
+              setInspectCollapsed(false);
+            }}
           />
         </div>
-        {riding ? (
-          <button type="button" className="te-exit-ride" onClick={toggleRide}>
-            Exit Ride
-          </button>
-        ) : null}
+        {(() => {
+          const ridePill = riding && inspectCollapsed ? (
+            <div className="te-ride-pill" role="status" aria-live="polite">
+              <span className="te-ride-pill__label">
+                <span className="te-ride-pill__name">{inspect.name}</span>
+                <span className="te-ride-pill__alt">{rideAltLabel}</span>
+              </span>
+              <button type="button" className="te-ride-pill__btn" onClick={() => setInspectCollapsed(false)}>
+                Details
+              </button>
+              <button type="button" className="te-ride-pill__btn te-ride-pill__btn--exit" onClick={stopRide}>
+                Exit Ride
+              </button>
+            </div>
+          ) : null;
+          const inspectChip = inspect && inspectCollapsed && !riding ? (
+            <div className="te-inspect-chip">
+              <button
+                type="button"
+                className="te-inspect-chip__expand"
+                onClick={() => setInspectCollapsed(false)}
+              >
+                {inspectTitle(inspect)}
+              </button>
+              <button
+                type="button"
+                className="te-inspect-chip__close"
+                onClick={() => {
+                  setInspect(null);
+                  setInspectCollapsed(false);
+                }}
+                aria-label="Close inspector"
+              >
+                ×
+              </button>
+            </div>
+          ) : null;
+          if (!ridePill && !inspectChip) return null;
+          const chrome = <>{ridePill}{inspectChip}</>;
+          if (phoneUi && typeof document !== 'undefined') return createPortal(chrome, document.body);
+          return chrome;
+        })()}
         <TrueEarthControls
           open={panelOpen}
           onToggleOpen={() => setPanelOpen((v) => !v)}
@@ -203,9 +279,13 @@ export default function EarthResonanceView() {
           pass={pass}
           onUseMyLocation={useMyLocation}
           locating={locating}
+          inspectCollapsed={inspectCollapsed}
+          onCollapseInspect={() => setInspectCollapsed(true)}
           onClearInspect={() => {
             setInspect(null);
+            setInspectCollapsed(false);
             setRideNorad(null);
+            setRideLive(null);
             globeApi.current?.stopRide?.();
           }}
         />

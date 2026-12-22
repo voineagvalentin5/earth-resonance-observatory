@@ -270,6 +270,26 @@ function InspectBody({
   );
 }
 
+export function inspectTitle(inspect) {
+  if (!inspect) return '';
+  if (inspect.kind === 'satellite') return inspect.name || 'Satellite';
+  if (inspect.kind === 'flight' && inspect.aircraft) return aircraftCallsign(inspect.aircraft);
+  if (inspect.kind === 'launch' && inspect.launch) return inspect.launch.name || 'Launch';
+  if (inspect.kind === 'eonet' && inspect.event) return inspect.event.title || 'EONET event';
+  if (inspect.kind === 'earthquake' && inspect.quake) {
+    return `M${inspect.quake.mag.toFixed(1)} · ${inspect.quake.place}`;
+  }
+  if (inspect.kind === 'aurora') return 'OVATION aurora oval';
+  if (inspect.kind === 'volcano' && inspect.volcano) return inspect.volcano.name || 'Volcano';
+  if (inspect.kind === 'plate' && inspect.plate) return inspect.plate.className || 'Plate';
+  if (inspect.kind === 'river' && inspect.river) return inspect.river.name || 'River';
+  if (inspect.kind === 'lake' && inspect.lake) return inspect.lake.name || 'Lake';
+  if (inspect.kind === 'oscar') return 'OSCAR surface current';
+  if (inspect.kind === 'current' && inspect.current) return inspect.current.name || 'Current';
+  if (inspect.kind === 'wind' && inspect.zone) return inspect.zone.name || 'Wind';
+  return inspect.elevationM != null && inspect.elevationM < 0 ? 'Ocean depth' : 'Land elevation';
+}
+
 export function hoverSummary(hit) {
   if (!hit) return null;
   if (hit.kind === 'satellite') {
@@ -350,6 +370,8 @@ export default function TrueEarthControls({
   pass,
   onUseMyLocation,
   locating,
+  inspectCollapsed,
+  onCollapseInspect,
 }) {
   const usgsDown = layers.earthquakes && status?.usgs?.status === 'unavailable';
   const satsDown = layers.satellites && status?.celestrak?.status === 'unavailable';
@@ -587,9 +609,26 @@ export default function TrueEarthControls({
         document.body,
       ) : null}
 
-      {inspect && typeof document !== 'undefined' ? createPortal(
+      {inspect && !inspectCollapsed && typeof document !== 'undefined' ? createPortal(
         <aside className="te-inspect" aria-live="polite">
-          <button type="button" className="te-inspect__close" onClick={onClearInspect} aria-label="Close inspector">×</button>
+          <div className="te-inspect__chrome">
+            <button
+              type="button"
+              className="te-inspect__min"
+              onClick={onCollapseInspect}
+              aria-label="Minimize inspector"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="te-inspect__close"
+              onClick={riding ? onCollapseInspect : onClearInspect}
+              aria-label={riding ? 'Minimize inspector' : 'Close inspector'}
+            >
+              ×
+            </button>
+          </div>
           <InspectBody
             inspect={inspect}
             riding={riding}
