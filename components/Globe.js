@@ -49,11 +49,15 @@ varying vec3 vWorldN; varying vec3 vWorldPos;
 void main(){
   vec3 day = texture2D(dayMap, vUv).rgb;
   vec2 nightTexel = vec2(1.0 / 2048.0, 1.0 / 1024.0);
-  vec3 night = texture2D(nightMap, vUv).rgb * 0.36;
-  night += texture2D(nightMap, vUv + vec2(nightTexel.x, 0.0)).rgb * 0.16;
-  night += texture2D(nightMap, vUv - vec2(nightTexel.x, 0.0)).rgb * 0.16;
-  night += texture2D(nightMap, vUv + vec2(0.0, nightTexel.y)).rgb * 0.16;
-  night += texture2D(nightMap, vUv - vec2(0.0, nightTexel.y)).rgb * 0.16;
+  vec3 night = texture2D(nightMap, vUv).rgb * 0.28;
+  night += texture2D(nightMap, vUv + vec2(nightTexel.x, 0.0)).rgb * 0.12;
+  night += texture2D(nightMap, vUv - vec2(nightTexel.x, 0.0)).rgb * 0.12;
+  night += texture2D(nightMap, vUv + vec2(0.0, nightTexel.y)).rgb * 0.12;
+  night += texture2D(nightMap, vUv - vec2(0.0, nightTexel.y)).rgb * 0.12;
+  night += texture2D(nightMap, vUv + nightTexel).rgb * 0.06;
+  night += texture2D(nightMap, vUv - nightTexel).rgb * 0.06;
+  night += texture2D(nightMap, vUv + vec2(nightTexel.x, -nightTexel.y)).rgb * 0.06;
+  night += texture2D(nightMap, vUv + vec2(-nightTexel.x, nightTexel.y)).rgb * 0.06;
   if (imageryOn < 0.5) { day = vec3(0.04, 0.09, 0.16); night = vec3(0.01, 0.02, 0.04); }
   float ocean = smoothstep(0.012, 0.002, day.r + day.g * 0.5 - day.b * 0.35);
   if (bathyOn > 0.5) {
@@ -78,24 +82,25 @@ void main(){
   vec3 nightOcean = vec3(0.00152, 0.00273, 0.00605);
   float landLuma = dot(day, vec3(0.299, 0.587, 0.114));
   vec3 faintLand = mix(vec3(landLuma), day, 0.28) * 0.070;
-  vec3 nightLand = mix(vec3(0.00395, 0.00607, 0.0144), faintLand, 0.42);
+  vec3 nightLand = mix(vec3(0.00395, 0.00607, 0.0144), faintLand, 0.28);
   vec3 nightGround = mix(nightLand, nightOcean, ocean);
   float citySignal = max(night.r, night.r * 0.90 + night.g * 0.22 - night.b * 0.18);
-  float cityCore = smoothstep(0.0042, 0.020, citySignal);
-  float cityMask = pow(cityCore, 0.78) * lightsOn;
+  float cityCore = smoothstep(0.0036, 0.022, citySignal);
+  float cityMask = pow(cityCore, 0.85) * lightsOn;
   vec3 cityGold = mix(vec3(1.00, 0.667, 0.231), vec3(1.00, 0.812, 0.439), smoothstep(0.02, 0.12, citySignal));
-  vec3 city = cityGold * cityMask * (2.15 + 3.4 * citySignal);
+  vec3 city = cityGold * cityMask * (1.85 + 2.6 * citySignal);
+  city = min(city, vec3(1.05, 0.84, 0.48));
   vec3 dark = nightGround + city;
   vec3 col = mix(dark, lit, dayMix);
   float graze = exp(-pow(ndotl / 0.052, 2.0));
   float duskKeep = smoothstep(-0.028, 0.018, ndotl);
   if (realSunOn > 0.5) {
     float duskAmt = graze * duskKeep;
-    vec3 warmLand = mix(col, col * vec3(1.08, 0.98, 0.86), 0.22);
-    col = mix(col, warmLand, duskAmt * (1.0 - ocean) * 0.85);
-    vec3 coolOcean = mix(col, col * vec3(0.90, 0.95, 1.06), 0.28);
+    vec3 warmLand = mix(col, col * vec3(1.05, 0.99, 0.90), 0.18);
+    col = mix(col, warmLand, duskAmt * (1.0 - ocean) * 0.70);
+    vec3 coolOcean = mix(col, col * vec3(0.92, 0.96, 1.05), 0.22);
     col = mix(col, coolOcean, duskAmt * ocean);
-    col += vec3(0.10, 0.055, 0.018) * duskAmt * (1.0 - ocean) * 0.10;
+    col += vec3(0.08, 0.045, 0.016) * duskAmt * (1.0 - ocean) * 0.08;
   }
   if (realSunOn < 0.5) col = day * (0.42 + 0.7 * clamp(dot(n, normalize(vec3(0.35, 0.55, 0.75))), 0.0, 1.0));
   if (reliefOn > 0.5) {
