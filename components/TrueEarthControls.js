@@ -59,6 +59,7 @@ function inspectProvenance(inspect) {
       extraHref: norad ? `https://www.n2yo.com/satellite/?s=${encodeURIComponent(norad)}` : null,
       extraLabel: norad ? 'N2YO NORAD record' : null,
       fetchedAt: inspect.fetchedAt,
+      epoch: inspect.epoch || null,
     };
   }
   if (inspect.kind === 'flight' && inspect.aircraft) {
@@ -156,6 +157,7 @@ function SourceConnection({ inspect }) {
     <section className="te-source">
       <b>Source & Connection</b>
       <span className={`te-source__pill te-source__pill--${info.tone}`}>{info.status}</span>
+      {info.epoch ? <p className="te-source__stamp">GP epoch {stampLabel(info.epoch) || info.epoch}</p> : null}
       {stamp ? <p className="te-source__stamp">{stamp}</p> : null}
       <p className="te-source__name">
         {info.href ? (
@@ -186,14 +188,23 @@ function InspectBody({
     return (
       <>
         <b>{inspect.name}</b>
-        <Badge mode="live" />
+        <div className="te-inspect__badges">
+          <Badge mode="live" />
+          {inspect.regime ? <span className={`te-regime te-regime--${String(inspect.regime).toLowerCase()}`}>{inspect.regime}</span> : null}
+        </div>
         <dl>
           <div><dt>Group</dt><dd>{inspect.group}</dd></div>
           <div><dt>NORAD ID</dt><dd>{inspect.norad}</dd></div>
           <div><dt>Altitude</dt><dd>{Number.isFinite(inspect.altKm) ? `${inspect.altKm.toFixed(1)} km` : '—'}</dd></div>
           <div><dt>Velocity</dt><dd>{Number.isFinite(inspect.speedKmS) ? `${inspect.speedKmS.toFixed(2)} km/s` : '—'}</dd></div>
+          <div><dt>Inclination</dt><dd>{Number.isFinite(inspect.inclinationDeg) ? `${inspect.inclinationDeg.toFixed(2)}°` : '—'}</dd></div>
+          <div><dt>Period</dt><dd>{Number.isFinite(inspect.periodMin) ? `${inspect.periodMin.toFixed(2)} min` : '—'}</dd></div>
+          <div><dt>Apogee</dt><dd>{Number.isFinite(inspect.apogeeKm) ? `${inspect.apogeeKm.toFixed(1)} km` : '—'}</dd></div>
+          <div><dt>Perigee</dt><dd>{Number.isFinite(inspect.perigeeKm) ? `${inspect.perigeeKm.toFixed(1)} km` : '—'}</dd></div>
+          <div><dt>Eccentricity</dt><dd>{Number.isFinite(inspect.eccentricity) ? inspect.eccentricity.toFixed(6) : '—'}</dd></div>
+          <div><dt>Illumination</dt><dd>{inspect.illumination && inspect.illumination !== 'unavailable' ? inspect.illumination : '—'}</dd></div>
           <div><dt>Subpoint</dt><dd>{inspect.lat?.toFixed(2)}°, {inspect.lon?.toFixed(2)}°</dd></div>
-          {fp ? <div><dt>Horizon swath</dt><dd>{fp.radiusKm.toFixed(0)} km</dd></div> : null}
+          {fp ? <div><dt>Nadir footprint</dt><dd>{fp.radiusKm.toFixed(0)} km horizon swath</dd></div> : null}
         </dl>
         <div className="te-inspect__actions">
           <button type="button" className="te-btn" onClick={onRideToggle}>
@@ -443,7 +454,7 @@ export function inspectTitle(inspect) {
 export function hoverSummary(hit) {
   if (!hit) return null;
   if (hit.kind === 'satellite') {
-    return { title: hit.name, lines: [`${hit.group} · NORAD ${hit.norad}`, Number.isFinite(hit.altKm) ? `${hit.altKm.toFixed(0)} km` : 'Altitude unavailable'] };
+    return { title: hit.name, lines: [`${hit.regime || hit.group} · NORAD ${hit.norad}`, Number.isFinite(hit.altKm) ? `${hit.altKm.toFixed(0)} km` : 'Altitude unavailable'] };
   }
   if (hit.kind === 'flight' && hit.aircraft) {
     const ac = hit.aircraft;
@@ -738,7 +749,7 @@ export default function TrueEarthControls({
                   <Badge mode="live" unavailable={satsDown} />
                 </label>
               ))}
-              <p className="te-meta">Starlink is capped so phones stay smooth. Positions come from CelesTrak GP elements propagated with satellite.js.</p>
+              <p className="te-meta">Starlink, GNSS, and GEO are capped so phones stay smooth. Positions come from CelesTrak GP elements propagated with satellite.js. Orbital Data View turns on the MEO and GEO groups.</p>
             </fieldset>
           ) : null}
         </div>

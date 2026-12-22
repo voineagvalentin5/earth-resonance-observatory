@@ -7,7 +7,9 @@ import {
   loadGrid, elevationAt, displacedRadius, overlayRadius, buildBathymetryTextureData, sampleGrid,
 } from '../lib/true-earth/grids';
 import { fetchUsgsDay, fetchCelestrakGroup, SAT_GROUPS } from '../lib/true-earth/feeds';
-import { satrecFromGp, propagateGp, orbitTrack } from '../lib/true-earth/propagate';
+import { satrecFromGp, propagateGp, orbitTrack, applyDisplayRadius, liveTelemetry } from '../lib/true-earth/propagate';
+import { classifyRegime, elementsFromSatrec, REGIME_META } from '../lib/true-earth/orbit-telemetry';
+import { createOrbitalScene, makeNadirCone } from '../lib/true-earth/orbital-scene';
 import { CURRENTS, PLATE_COLORS } from '../lib/true-earth/currents';
 import {
   nearestPlate, nearestRiver, nearestLake, nearestCurrent, oscarAt, windZone, formatElev,
@@ -220,6 +222,10 @@ export default function Globe({
   cloudOpacity = 0.52,
   regionalCenter = DEFAULT_REGIONAL,
   rideNorad = null,
+  orbitalDataView = false,
+  umbraOn = true,
+  magnetosphereOn = false,
+  spaceWeather = null,
   apiRef,
   onInspect,
   onHover,
@@ -229,10 +235,12 @@ export default function Globe({
   const hostRef = useRef(null);
   const propsRef = useRef({
     layers, exaggeration, bathymetry, satGroups, cloudOpacity, regionalCenter, rideNorad,
+    orbitalDataView, umbraOn, magnetosphereOn, spaceWeather,
     onInspect, onHover, onStatus, onReady, onRideEnded, apiRef,
   });
   propsRef.current = {
     layers, exaggeration, bathymetry, satGroups, cloudOpacity, regionalCenter, rideNorad,
+    orbitalDataView, umbraOn, magnetosphereOn, spaceWeather,
     onInspect, onHover, onStatus, onReady, onRideEnded, apiRef,
   };
 
@@ -349,6 +357,8 @@ export default function Globe({
     earthGroup.add(launchRoot);
     const swathRoot = new THREE.Group();
     earthGroup.add(swathRoot);
+    const orbitalScene = createOrbitalScene({ mobile });
+    earthGroup.add(orbitalScene.group);
 
     const blankCloud = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
     blankCloud.needsUpdate = true;
@@ -682,9 +692,11 @@ export default function Globe({
       const pos = new Float32Array(Math.max(1, n) * 3);
       const col = new Float32Array(Math.max(1, n) * 3);
       const c = new THREE.Color();
+      const orbital = !!propsRef.current.orbitalDataView;
       state.sats.forEach((s, i) => {
         pos.set([s.x, s.y, s.z], i * 3);
-        c.set(s.group === 'stations' ? '#F2A900' : s.group === 'weather' ? '#7be36b' : s.group === 'science' ? '#5fd4ff' : '#d0d7de');
+        if (orbital && s.regime && REGIME_META[s.regime]) c.set(REGIME_META[s.regime].color);
+        else c.set(s.group === 'stations' ? '#F2A900' : s.group === 'weather' ? '#7be36b' : s.group === 'science' ? '#5fd4ff' : s.group === 'gnss' ? '#5fd4ff' : s.group === 'geo' ? '#7be36b' : '#d0d7de');
         col.set([c.r, c.g, c.b], i * 3);
       });
       const g = new THREE.BufferGeometry();
@@ -701,29 +713,42 @@ export default function Globe({
     const updateSatellites = (now) => {
       if (!propsRef.current.layers?.satellites) {
         satRoot.visible = false;
+        syncOrbitalScene(now);
         return;
       }
       satRoot.visible = true;
+      const orbital = !!propsRef.current.orbitalDataView;
       state.sats.forEach((s) => {
         const rec = state.satrecs.get(s.norad);
         if (!rec) return;
-        const p = propagateGp(rec, now);
-        if (!p) { s.ok = false; return; }
-        Object.assign(s, p, { ok: true });
+        const raw = propagateGp(rec, now);
+        if (!raw) { s.ok = false; return; }
+        const telem = liveTelemetry(rec, now);
+        const p = applyDisplayRadius(raw, orbital);
+        Object.assign(s, telem || {}, p, { ok: true, rTrue: raw.rTrue });
       });
       if (!satPoints.mesh || satPoints.mesh.geometry.attributes.position.count < state.sats.length) rebuildSatPoints();
       const pos = satPoints.mesh.geometry.attributes.position;
+      const col = satPoints.mesh.geometry.attributes.color;
+      const tint = new THREE.Color();
       state.sats.forEach((s, i) => {
         pos.setXYZ(i, s.x, s.y, s.z);
+        if (col) {
+          if (orbital && s.regime && REGIME_META[s.regime]) tint.set(REGIME_META[s.regime].color);
+          else tint.set(s.group === 'stations' ? '#F2A900' : s.group === 'weather' ? '#7be36b' : s.group === 'science' ? '#5fd4ff' : s.group === 'gnss' ? '#5fd4ff' : s.group === 'geo' ? '#7be36b' : '#d0d7de');
+          col.setXYZ(i, tint.r, tint.g, tint.b);
+        }
       });
       pos.needsUpdate = true;
+      if (col) col.needsUpdate = true;
       satPoints.mesh.geometry.setDrawRange(0, state.sats.length);
+      satPoints.mesh.material.size = orbital ? (mobile ? 7 : 8) : (mobile ? 8 : 9);
       const selectedNorad = state.selected?.norad || propsRef.current.rideNorad;
       if (selectedNorad) {
         const rec = state.satrecs.get(selectedNorad);
         const live = state.sats.find((s) => s.norad === selectedNorad);
         if (rec && live?.ok) {
-          const track = orbitTrack(rec, now, mobile ? 64 : 96);
+          const track = orbitTrack(rec, now, mobile ? 64 : 96, orbital);
           if (satPoints.track) { satRoot.remove(satPoints.track); disposeObject(satPoints.track); }
           const arr = [];
           for (let i = 0; i < track.length - 1; i += 1) {
@@ -738,6 +763,7 @@ export default function Globe({
       } else {
         clearSwath();
       }
+      syncOrbitalScene(now);
     };
 
     const flightRadius = (ac) => {
@@ -839,6 +865,7 @@ export default function Globe({
       swathRoot.add(new THREE.LineSegments(rg, new THREE.LineBasicMaterial({
         color: 0x7be36b, transparent: true, opacity: 0.9, depthWrite: false,
       })));
+      swathRoot.add(makeNadirCone([live.x, live.y, live.z], ring, radiusFn));
       if (track?.length) {
         const gpos = [];
         for (let i = 0; i < track.length - 1; i += 1) {
@@ -854,6 +881,46 @@ export default function Globe({
           color: 0xF2A900, transparent: true, opacity: 0.7, depthWrite: false,
         })));
       }
+    };
+
+    const pickRegimeSamples = (regime, limit) => {
+      const hits = state.sats.filter((s) => s.ok && s.regime === regime);
+      const named = hits.filter((s) => /ISS|ZARYA|NOAA|GOES|GPS|NAVSTAR/i.test(s.name || ''));
+      const rest = hits.filter((s) => !named.includes(s));
+      return [...named, ...rest].slice(0, limit);
+    };
+
+    const syncOrbitalScene = (now) => {
+      const on = !!propsRef.current.orbitalDataView;
+      orbitalScene.setVisible(on);
+      controls.maxDistance = on ? 28 : 14;
+      if (!on) {
+        orbitalScene.setTracks([]);
+        return;
+      }
+      orbitalScene.setUmbra(uniforms.sunDir.value, propsRef.current.umbraOn !== false);
+      state.magnetosphere = orbitalScene.setMagnetosphere(
+        propsRef.current.spaceWeather,
+        !!propsRef.current.magnetosphereOn,
+      );
+      const samples = [
+        ...pickRegimeSamples('LEO', mobile ? 2 : 3),
+        ...pickRegimeSamples('MEO', mobile ? 2 : 3),
+        ...pickRegimeSamples('GEO', mobile ? 2 : 3),
+        ...pickRegimeSamples('HEO', 1),
+      ];
+      const selected = state.selected?.norad;
+      const trackSets = [];
+      samples.forEach((s) => {
+        if (s.norad === selected) return;
+        const rec = state.satrecs.get(s.norad);
+        if (!rec) return;
+        trackSets.push({
+          pts: orbitTrack(rec, now, mobile ? 48 : 72, true),
+          color: REGIME_META[s.regime]?.color || '#F2A900',
+        });
+      });
+      orbitalScene.setTracks(trackSets);
     };
 
     const syncLayers = async () => {
@@ -1247,7 +1314,10 @@ export default function Globe({
       const records = [];
       const groupStatus = {};
       for (const g of active) {
-        const cap = mobile && g.id === 'starlink' ? 40 : g.cap;
+        const cap = mobile && g.id === 'starlink' ? 40
+          : mobile && g.id === 'gnss' ? 24
+            : mobile && g.id === 'geo' ? 28
+              : g.cap;
         for (const name of g.groups) {
           const result = await fetchCelestrakGroup(name, cap);
           groupStatus[name] = result;
@@ -1279,6 +1349,7 @@ export default function Globe({
         if (!satrec) continue;
         next.push({
           name: rec.OBJECT_NAME, norad, group, satrec,
+          epoch: rec.EPOCH || null,
           x: 0, y: 0, z: 0, lat: 0, lon: 0, altKm: 0, speedKmS: 0, ok: false,
         });
       }
@@ -1399,16 +1470,34 @@ export default function Globe({
       const marker = markerHits[0];
       if (marker?.kind === 'satellite') {
         const sat = marker.item;
-        const live = propagateGp(state.satrecs.get(sat.norad), new Date()) || sat;
+        const rec = state.satrecs.get(sat.norad);
+        const raw = propagateGp(rec, new Date()) || sat;
+        const live = applyDisplayRadius(raw, !!propsRef.current.orbitalDataView);
+        const telem = liveTelemetry(rec, new Date()) || {};
+        const elements = elementsFromSatrec(rec);
         return {
           kind: 'satellite',
           name: sat.name,
           norad: sat.norad,
           group: sat.group,
+          epoch: sat.epoch || null,
           altKm: live.altKm,
           speedKmS: live.speedKmS,
           lat: live.lat,
           lon: live.lon,
+          inclinationDeg: telem.inclinationDeg ?? elements?.inclinationDeg ?? null,
+          periodMin: telem.periodMin ?? elements?.periodMin ?? null,
+          apogeeKm: telem.apogeeKm ?? elements?.apogeeKm ?? null,
+          perigeeKm: telem.perigeeKm ?? elements?.perigeeKm ?? null,
+          eccentricity: telem.eccentricity ?? elements?.eccentricity ?? null,
+          illumination: telem.illumination || 'unavailable',
+          regime: telem.regime || classifyRegime({
+            altKm: live.altKm,
+            perigeeKm: elements?.perigeeKm,
+            apogeeKm: elements?.apogeeKm,
+            eccentricity: elements?.eccentricity,
+            periodMin: elements?.periodMin,
+          }),
           fetchedAt: state.feed.celestrak.fetchedAt,
           source: 'CelesTrak GP + satellite.js SGP4',
           badge: 'live',
@@ -1647,6 +1736,30 @@ export default function Globe({
       return true;
     };
 
+    const applyOrbitalCamera = (now) => {
+      if (state.riding) return;
+      const on = !!propsRef.current.orbitalDataView;
+      controls.maxDistance = on ? 32 : 14;
+      if (on !== !!state.orbitalCamOn) {
+        state.orbitalCamOn = on;
+        state.orbitalCam = {
+          from: camera.position.length(),
+          to: on ? (mobile ? 19.2 : 20.4) : (state.orbitalSavedDist || 4.4),
+          t0: now,
+          dur: reduceMotion ? 0 : 1100,
+        };
+        if (on) state.orbitalSavedDist = camera.position.length();
+        lastSat = 0;
+      }
+      const anim = state.orbitalCam;
+      if (!anim) return;
+      const u = anim.dur <= 0 ? 1 : Math.min(1, (now - anim.t0) / anim.dur);
+      const ease = 1 - (1 - u) ** 3;
+      const dist = anim.from + (anim.to - anim.from) * ease;
+      if (camera.position.lengthSq() > 1e-8) camera.position.setLength(dist);
+      if (u >= 1) state.orbitalCam = null;
+    };
+
     const applyRideCamera = () => {
       const norad = propsRef.current.rideNorad;
       if (!norad) {
@@ -1664,7 +1777,10 @@ export default function Globe({
       let ahead = satWorld.clone();
       if (rec) {
         const nxt = propagateGp(rec, new Date(Date.now() + 8000));
-        if (nxt) ahead = earthGroup.localToWorld(new THREE.Vector3(nxt.x, nxt.y, nxt.z));
+        if (nxt) {
+          const shown = applyDisplayRadius(nxt, !!propsRef.current.orbitalDataView);
+          ahead = earthGroup.localToWorld(new THREE.Vector3(shown.x, shown.y, shown.z));
+        }
       }
       const vel = ahead.sub(satWorld);
       if (vel.lengthSq() < 1e-10) vel.copy(radial);
@@ -1681,7 +1797,23 @@ export default function Globe({
         startRide,
         stopRide,
         getSatrec: (norad) => state.satrecs.get(norad) || null,
-        getLiveSat: (norad) => state.sats.find((s) => s.norad === norad) || null,
+        getLiveSat: (norad) => {
+          const sat = state.sats.find((s) => s.norad === norad);
+          if (!sat) return null;
+          const rec = state.satrecs.get(norad);
+          const telem = rec ? liveTelemetry(rec, new Date()) : null;
+          return {
+            ...sat,
+            ...(telem || {}),
+            altKm: sat.altKm,
+            speedKmS: sat.speedKmS,
+            lat: sat.lat,
+            lon: sat.lon,
+            epoch: sat.epoch || null,
+            ok: sat.ok,
+          };
+        },
+        getMagnetosphere: () => state.magnetosphere || null,
       };
     }
     renderer.domElement.style.cursor = 'grab';
@@ -1757,6 +1889,7 @@ export default function Globe({
       atmoUniforms.sunDirWorld.value.copy(uniforms.sunDirWorld.value);
       atmoUniforms.realSunOn.value = uniforms.realSunOn.value;
       applyRideCamera();
+      applyOrbitalCamera(now);
       if (!state.riding) controls.update();
       renderer.render(scene, camera);
     };
@@ -1783,6 +1916,7 @@ export default function Globe({
       blankCloud.dispose();
       cloudMat.dispose();
       auroraCurtains.dispose();
+      orbitalScene.dispose();
       clearGroup(flightRoot);
       clearGroup(launchRoot);
       clearSwath();
