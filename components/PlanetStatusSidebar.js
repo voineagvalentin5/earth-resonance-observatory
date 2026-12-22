@@ -43,7 +43,7 @@ export default function PlanetStatusSidebar() {
   const live = !!payload;
 
   return (
-    <HudPanel id="1" title="PLANET STATUS DASHBOARD" className="left-panel">
+    <HudPanel id="1" title="PLANET STATUS DASHBOARD" className="left-panel" panelKey="status">
       <div className="harmonic-card">
         <div className="metric-head">
           <div className="metric-icon">◉</div>

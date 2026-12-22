@@ -494,7 +494,7 @@ export default function ReadingsHistory() {
   const fromLabel = data?.label || (span ? formatHistoryFrom(span) : '');
 
   return (
-    <HudPanel id="11" title="READINGS HISTORY" className="history-panel" aside={aside}>
+    <HudPanel id="11" title="READINGS HISTORY" className="history-panel" panelKey="history" aside={aside}>
       <div className="hist-metrics">
         {PICKABLE.map((m) => (
           <button

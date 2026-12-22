@@ -1,17 +1,30 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Head from 'next/head';
 import Header from '../components/Header';
 import PlanetStatusSidebar from '../components/PlanetStatusSidebar';
 import EarthResonanceView from '../components/EarthResonanceView';
 import FrequencyLandscape from '../components/FrequencyLandscape';
 import ReadingsHistory from '../components/ReadingsHistory';
+import PanelStack from '../components/PanelStack';
+import { useLayout } from '../stores/useLayout';
+import { desktopGridStyle } from '../lib/layout-grid';
 import TimeAxisControl, { PatternDetection, ContextData, PatternSummary, EventTimeline } from '../components/TimeAxisControl';
 import { useStore } from '../stores/useStore';
 import { formatUtc, formatDetroit } from '../lib/time';
 
 export default function Home() {
   const { payload, fetchedAt, status, error } = useStore();
+  const { hudMode, minimized } = useLayout();
   const dataTime = payload?.dataTime || fetchedAt;
+  const [desktopGrid, setDesktopGrid] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1200px) and (min-height: 700px)');
+    const sync = () => setDesktopGrid(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+  const gridStyle = desktopGrid && hudMode !== 'minimal' ? desktopGridStyle(minimized) : undefined;
   return (
     <>
       <Head>
@@ -33,7 +46,7 @@ export default function Home() {
         <meta name="twitter:description" content="Earth Resonance Observatory by Codex Hive Labs: live NOAA space-weather data and the SOS-70 Tomsk Schumann spectrogram. Schumann values are reference only." />
         <link rel="canonical" href="https://ero.codex-hive.com/" />
       </Head>
-      <main className="observatory-shell">
+      <main className={`observatory-shell ${hudMode === 'minimal' ? 'is-minimal' : ''}`}>
         <Header />
         {/* Crawlable introduction for search engines and no-JS readers; visually hidden so the dashboard layout is unchanged. */}
         <section
@@ -49,7 +62,8 @@ export default function Home() {
             The Earth Resonance Observatory by Codex Hive Labs is a live NOAA space-weather monitor with the SOS-70 Tomsk Schumann spectrogram. It shows official 3-hour Kp, solar wind, and GOES flux; Schumann values are reference only. Live readings need JavaScript.
           </p>
         </noscript>
-        <div className="observatory-grid">
+        <PanelStack />
+        <div className="observatory-grid" style={gridStyle}>
           <PlanetStatusSidebar />
           <EarthResonanceView />
           <TimeAxisControl />
@@ -59,7 +73,7 @@ export default function Home() {
           <ContextData />
           <EventTimeline />
         </div>
-        <ReadingsHistory />
+        {hudMode === 'minimal' ? null : <ReadingsHistory />}
         <footer className="dashboard-footer">
           <span className="fh">DATA SOURCES</span>
           <b className="src-live">NOAA SWPC: Kp, solar wind, GOES X-ray / protons / electrons, OVATION (live)</b>

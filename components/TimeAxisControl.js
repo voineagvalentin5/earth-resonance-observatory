@@ -28,7 +28,7 @@ export function TimeAxisControl() {
   const tickLabel = (p) => (p === 1 ? 'Now' : `−${+(hours * (1 - p)).toFixed(hours < 6 ? 2 : 0)}h`);
 
   return (
-    <HudPanel id="10" title="TIME AXIS CONTROL" className={`time-panel ${timeMode === 'fractal' ? 'is-fractal' : ''}`}>
+    <HudPanel id="10" title="TIME AXIS CONTROL" className={`time-panel ${timeMode === 'fractal' ? 'is-fractal' : ''}`} panelKey="time">
       <div className="ta-grid">
         <div className="ta-label">View mode</div>
         <div className="segmented">
@@ -76,7 +76,7 @@ export function PatternDetection() {
     { k: 'X-ray', scale: L.xray?.class || L.flareCurrent?.currentClass, name: 'GOES 0.1–0.8 nm class', v: L.xray?.flux != null ? `${fmtFlux(L.xray.flux)} W/m²` : '—', raw: L.xray?.flux },
   ];
   return (
-    <HudPanel id="" title="SPACE WEATHER STATUS" className="pattern-panel" aside={<span className="aside-live"><LiveDot on={live} />NOAA live</span>}>
+    <HudPanel id="" title="SPACE WEATHER STATUS" className="pattern-panel" panelKey="swx" aside={<span className="aside-live"><LiveDot on={live} />NOAA live</span>}>
       <div className="swx-tiles">
         {tiles.map((t) => (
           <div key={t.k} className={`swx-tile ${t.hot ? 'hot' : ''}`}>
@@ -147,7 +147,7 @@ export function ContextData() {
   const hours = scaleHours(timeScale);
   const ticks = [0, 0.25, 0.5, 0.75, 1];
   return (
-    <HudPanel id="9" title="SYNCHRONIZED CONTEXT" className="context-panel" aside={<span className="aside-live">{timeScale}<LiveDot on={!!payload} /></span>}>
+    <HudPanel id="9" title="SYNCHRONIZED CONTEXT" className="context-panel" panelKey="context" aside={<span className="aside-live">{timeScale}<LiveDot on={!!payload} /></span>}>
       <div className="ctx-rows">
         {rows.map((r) => (
           <div className="ctx-row" key={r.id}>
@@ -176,9 +176,7 @@ export function PatternSummary() {
   const rows = (payload?.flaresDailyMax || []).slice(-3);
   const latestIdx = rows.length - 1;
   return (
-    <section className="hud-panel pattern-summary">
-      <header className="hud-title"><h2>DAILY GOES FLARES</h2><small className="title-sub">strongest per day · 3 days · UTC</small></header>
-      <div className="hud-body">
+    <HudPanel title="DAILY GOES FLARES" className="pattern-summary" panelKey="flares" aside={<small className="title-sub">strongest per day · 3 days · UTC</small>}>
         {rows.length ? (
           <ul className="flare-list">
             {rows.map((e, i) => (
@@ -193,8 +191,7 @@ export function PatternSummary() {
         ) : (
           <p className="empty-note">Waiting for the NOAA 7-day GOES flare list.</p>
         )}
-      </div>
-    </section>
+    </HudPanel>
   );
 }
 
@@ -235,14 +232,18 @@ export function EventTimeline() {
   const hidden = events.filter((e) => clsRank(e.maxClass) >= 2 && !labelled.has(e)).length;
 
   return (
-    <section className="hud-panel event-timeline">
-      <header className="hud-title">
-        <h2>EVENT TIMELINE</h2>
-        <small className="title-sub">GOES X-ray flares in this window · NOAA · not Schumann events{timeMode === 'fractal' ? ' · fractal axis' : ''}</small>
-        <span className="tl-range">{short(bounds.start)} → {short(bounds.end)}{hidden ? ` · +${hidden} unlabelled (hover dots)` : ''}</span>
-        <span className="tl-legend"><i className="c" />C <i className="m" />M <i className="x" />X <i className="b" />A/B</span>
-      </header>
-      <div className="hud-body">
+    <HudPanel
+      title="EVENT TIMELINE"
+      className="event-timeline"
+      panelKey="timeline"
+      aside={(
+        <>
+          <small className="title-sub">GOES X-ray flares in this window · NOAA · not Schumann events{timeMode === 'fractal' ? ' · fractal axis' : ''}</small>
+          <span className="tl-range">{short(bounds.start)} → {short(bounds.end)}{hidden ? ` · +${hidden} unlabelled (hover dots)` : ''}</span>
+          <span className="tl-legend"><i className="c" />C <i className="m" />M <i className="x" />X <i className="b" />A/B</span>
+        </>
+      )}
+    >
         <div className="timeline-track" ref={ref}>
           <div className="tl-rail" />
           {events.map((e) => {
@@ -262,8 +263,7 @@ export function EventTimeline() {
           })}
           {!events.length && <p className="empty-note">No GOES flares in this time window.</p>}
         </div>
-      </div>
-    </section>
+    </HudPanel>
   );
 }
 

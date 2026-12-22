@@ -28,15 +28,6 @@ export default function TrueEarthControls({
 
   return (
     <div className={`te-shell ${open ? 'is-open' : ''}`}>
-      <button
-        type="button"
-        className="te-toggle"
-        aria-expanded={open}
-        aria-controls="true-earth-panel"
-        onClick={onToggleOpen}
-      >
-        {open ? 'Hide layers' : 'True Earth layers'}
-      </button>
       {open ? (
         <div className="te-panel" id="true-earth-panel">
           <header className="te-head">

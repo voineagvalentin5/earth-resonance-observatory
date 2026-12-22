@@ -105,6 +105,39 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .title-sub { color: var(--muted); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .aside-live { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--text-2); white-space: nowrap; }
+.hud-title { flex-wrap: wrap; }
+.panel-min-btn {
+  margin-left: auto; flex: none;
+  width: 44px; height: 44px; min-width: 44px;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: rgba(0, 0, 0, 0.25); color: var(--text-2);
+  font: 700 20px/1 var(--font-sans);
+}
+.panel-min-btn:hover, .panel-min-btn:focus-visible { color: #fff; border-color: #F2A900; outline: none; }
+.hud-mode-toggle, .earth-tool-btn {
+  min-height: 44px; padding: 8px 12px;
+  border: 1px solid rgba(242, 169, 0, 0.55); border-radius: 8px;
+  background: rgba(8, 10, 14, 0.82); color: #F2A900;
+  font-size: 12px; font-weight: 650; letter-spacing: 0.04em; white-space: nowrap;
+}
+.hud-mode-toggle.is-minimal, .earth-tool-btn--gold { background: rgba(242, 169, 0, 0.16); color: #fff; }
+.earth-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.panel-stack {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  padding: 6px; border: 1px solid var(--line); border-radius: 10px;
+  background: rgba(4, 10, 20, 0.82);
+}
+.panel-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 44px; padding: 6px 10px;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: rgba(8, 18, 32, 0.9); color: var(--text);
+}
+.panel-chip b { font-size: 11px; letter-spacing: 0.04em; }
+.panel-chip em { font-style: normal; font: 600 11px var(--font-mono); color: var(--green); }
+.panel-chip span { color: #F2A900; font-weight: 700; }
+.panel-chip--all { color: #F2A900; }
+.landscape-pair.is-single { grid-template-columns: 1fr; }
 .hud-body { flex: 1; min-height: 0; padding: 2px 12px 10px; position: relative; display: flex; flex-direction: column; }
 
 @keyframes panel-in { from { opacity: 0; transform: translateY(10px) scale(0.995); } to { opacity: 1; transform: none; } }
@@ -134,7 +167,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .dashboard-header {
   flex: none;
   display: grid;
-  grid-template-columns: minmax(460px, 2.6fr) auto minmax(150px, 1fr) auto auto minmax(180px, 1.2fr);
+  grid-template-columns: minmax(360px, 2.4fr) auto auto minmax(140px, 1fr) auto auto minmax(170px, 1.2fr);
   gap: 16px; align-items: center;
   padding: 8px 16px;
   border: 1px solid var(--line);
@@ -271,17 +304,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ===== True Earth Live Phase 1 ===== */
 .te-shell { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
-.te-toggle, .te-panel, .te-inspect, .te-inspect__close { pointer-events: auto; }
-.te-toggle {
-  position: absolute; top: 8px; left: 8px; z-index: 5;
-  min-height: 44px; padding: 8px 12px;
-  border: 1px solid rgba(242, 169, 0, 0.55); border-radius: 8px;
-  background: rgba(8, 10, 14, 0.82); color: #F2A900;
-  font-size: 12px; font-weight: 650; letter-spacing: 0.04em;
-}
-.te-toggle:hover, .te-toggle:focus-visible { color: #fff; box-shadow: 0 0 0 2px rgba(242, 169, 0, 0.35); outline: none; }
+.te-panel, .te-inspect, .te-inspect__close { pointer-events: auto; }
 .te-panel {
-  position: absolute; top: 56px; left: 8px; z-index: 5;
+  position: absolute; top: 8px; left: 8px; z-index: 5;
   width: min(280px, calc(100% - 16px)); max-height: calc(100% - 72px);
   overflow: auto; padding: 10px 12px 12px;
   border: 1px solid rgba(242, 169, 0, 0.35); border-radius: 10px;
@@ -557,7 +582,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ===== Smaller desktops ===== */
 @media (max-width: 1360px) {
-  .dashboard-header { grid-template-columns: minmax(230px, 2fr) auto auto auto auto minmax(150px, 1fr); gap: 12px; }
+  .dashboard-header { grid-template-columns: minmax(200px, 2fr) auto auto auto auto auto minmax(140px, 1fr); gap: 12px; }
   .brand-block p { font-size: 10.5px; }
   .brand-block picture, .brand-wordmark { height: 60px; width: auto; }
   .floating-card strong { font-size: 16px; }
@@ -584,7 +609,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .context-panel { min-height: 300px; }
   .event-timeline { min-height: 140px; }
   .left-panel .hud-body { overflow: visible; }
-  .dashboard-header { grid-template-columns: 1fr auto auto; }
+  .dashboard-header { grid-template-columns: 1fr auto auto auto; }
   .kp-key { grid-column: 1 / -1; }
 }
 
@@ -594,6 +619,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .observatory-shell { padding: 8px; }
   .observatory-grid { grid-template-columns: 1fr; grid-template-areas: 'earth' 'status' 'swx' 'land' 'ctx' 'flares' 'time' 'tl'; }
   .dashboard-header { grid-template-columns: 1fr auto; gap: 8px 10px; padding: 10px 12px; }
+  .hud-mode-toggle { grid-column: 1 / -1; }
   .brand-block { grid-column: 1 / -1; flex-direction: column; align-items: flex-start; gap: 4px; }
   .brand-block picture, .brand-wordmark { height: 56px; width: auto; max-width: 100%; }
   .brand-block p { font-size: 10px; max-width: 100%; }
@@ -609,9 +635,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .earth-panel { min-height: 0; }
   .earth-panel .space-field { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 30px 10px 26px; }
   .globe-wrap { position: relative; inset: auto; grid-column: 1 / -1; height: 420px; order: -1; }
-  .te-toggle { top: 6px; left: 6px; }
-  .te-panel { top: 54px; width: min(250px, calc(100% - 16px)); max-height: 240px; }
+  .te-panel { top: 8px; width: min(250px, calc(100% - 16px)); max-height: 240px; }
   .te-inspect { right: 6px; bottom: 8px; }
+  .earth-toolbar { margin-left: 0; width: 100%; }
+  .hud-mode-toggle { grid-column: 1 / -1; justify-self: start; }
   .floating-card, .resonance-mode { position: relative; inset: auto !important; width: auto !important; left: auto !important; }
   .resonance-mode { grid-column: 1 / -1; }
   .resonance-mode p { display: inline-flex; margin-right: 10px; }
@@ -671,6 +698,51 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (max-width: 700px) {
   .history-panel { height: 520px; min-height: 420px; }
   .hist-controls { margin-left: 0; flex-wrap: wrap; }
+}
+
+/* ===== Minimal HUD: Earth + orbital cover ===== */
+.observatory-shell.is-minimal {
+  min-height: calc(100vh - var(--chl-nav-h, 52px));
+}
+.observatory-shell.is-minimal .observatory-grid {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  height: calc(100vh - var(--chl-nav-h, 52px) - 118px);
+  min-height: 520px;
+}
+.observatory-shell.is-minimal .earth-panel {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+.observatory-shell.is-minimal .dashboard-footer { display: none; }
+.observatory-shell.is-minimal .space-field {
+  display: block;
+  position: relative;
+  flex: 1;
+  min-height: 420px;
+  padding: 0;
+}
+.observatory-shell.is-minimal .globe-wrap {
+  position: absolute;
+  inset: 4% 6% 7%;
+  height: auto;
+}
+.cavity-label--minimal { top: 10px; }
+.space-field.overlays-hidden .globe-wrap { inset: 4% 8% 8%; }
+
+@media (max-width: 700px) {
+  .observatory-shell.is-minimal .observatory-grid {
+    height: calc(100vh - var(--chl-nav-h, 52px) - 220px);
+    min-height: 480px;
+  }
+  .observatory-shell.is-minimal .space-field { min-height: 420px; }
+  .observatory-shell.is-minimal .globe-wrap {
+    position: absolute;
+    inset: 2% 2% 6%;
+    height: auto;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

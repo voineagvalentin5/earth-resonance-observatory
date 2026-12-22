@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import HudPanel from './HudPanel';
 import { useStore } from '../stores/useStore';
+import { useLayout } from '../stores/useLayout';
 import { sampleSpectrogram, referenceModel } from '../lib/spectrogram';
 
 const Spectrogram3D = dynamic(() => import('./Spectrogram3D'), { ssr: false });
@@ -12,6 +13,8 @@ export default function FrequencyLandscape() {
   const refs = useMemo(() => payload?.schumann?.referenceHz || [7.83, 14.3, 20.8, 27.3, 33.8], [payload?.schumann?.referenceHz?.join(',')]);
   const labels = useMemo(() => payload?.schumann?.referenceLabels || ['Fund.', '2nd', '3rd', '4th', '5th'], [payload?.schumann?.referenceLabels?.join(',')]);
   const spec = payload?.schumann?.spectrogram;
+  const minimized = useLayout((s) => s.minimized);
+  const hudMode = useLayout((s) => s.hudMode);
   const [view, setView] = useState('2d'); // 2D pane only: heatmap | source image
   const [grid, setGrid] = useState(null);
   const [state, setState] = useState('loading'); // loading | image | model
@@ -72,9 +75,11 @@ export default function FrequencyLandscape() {
     return <>Loading SOS-70 spectrogram…</>;
   };
 
+  if (hudMode === 'minimal' || (minimized.spec2d && minimized.landscape)) return null;
+
   return (
-    <div className="landscape-pair">
-      <HudPanel id="3a" title="FREQUENCY SPECTROGRAM (2D)" className="spec2d-panel">
+    <div className={`landscape-pair ${minimized.spec2d || minimized.landscape ? 'is-single' : ''}`}>
+      <HudPanel id="3a" title="FREQUENCY SPECTROGRAM (2D)" className="spec2d-panel" panelKey="spec2d">
         <div className="panel-tools">
           <div className="seg small">
             <button className={view === '2d' ? 'active' : ''} onClick={() => setView('2d')}>2D heatmap</button>
@@ -97,7 +102,7 @@ export default function FrequencyLandscape() {
         </p>
       </HudPanel>
 
-      <HudPanel id="3" title="FREQUENCY LANDSCAPE (3D)" className="landscape-panel">
+      <HudPanel id="3" title="FREQUENCY LANDSCAPE (3D)" className="landscape-panel" panelKey="landscape">
         <div className="landscape-body">
           {grid ? <Spectrogram3D data={grid} refs={refs} timeLabels={timeLabels} /> : <div className="spec-loading">Loading SOS-70 spectrogram…</div>}
           {grid ? (
