@@ -1,72 +1,72 @@
 {
   "ok": true,
-  "updatedAt": "2026-12-29T18:42:44.935Z",
+  "updatedAt": "2026-12-30T07:06:43.916Z",
   "capDays": 90,
   "thinAfterDays": 8,
   "thinMinutes": 15,
   "note": "Real NOAA SWPC samples only. Gaps are left as gaps. Points older than 8 days may be thinned to at most one real sample per 15 minutes; no interpolation or back-fill.",
   "span": {
     "from": "2026-11-13T00:00:00.000Z",
-    "to": "2026-12-29T18:39:00.000Z",
-    "days": 46.78,
-    "count": 81889
+    "to": "2026-12-30T07:03:00.000Z",
+    "days": 47.29,
+    "count": 82318
   },
   "metrics": {
     "kp": {
       "file": "kp.json",
-      "count": 374,
+      "count": 378,
       "from": "2026-11-13T00:00:00.000Z",
-      "to": "2026-12-29T15:00:00.000Z",
-      "bytesEstimate": 6391
+      "to": "2026-12-30T03:00:00.000Z",
+      "bytesEstimate": 6457
     },
     "kp1m": {
       "file": "kp1m.json",
-      "count": 9431,
+      "count": 9555,
       "from": "2026-11-20T12:14:00.000Z",
-      "to": "2026-12-29T18:37:00.000Z",
-      "bytesEstimate": 158971
+      "to": "2026-12-30T07:01:00.000Z",
+      "bytesEstimate": 161215
     },
     "speed": {
       "file": "speed.json",
-      "count": 15003,
+      "count": 15054,
       "from": "2026-11-13T18:14:00.000Z",
-      "to": "2026-12-29T18:38:00.000Z",
-      "bytesEstimate": 282434
+      "to": "2026-12-30T07:00:00.000Z",
+      "bytesEstimate": 283409
     },
     "density": {
       "file": "density.json",
-      "count": 15003,
+      "count": 15054,
       "from": "2026-11-13T18:14:00.000Z",
-      "to": "2026-12-29T18:38:00.000Z",
-      "bytesEstimate": 268304
+      "to": "2026-12-30T07:00:00.000Z",
+      "bytesEstimate": 269184
     },
     "bz": {
       "file": "bz.json",
-      "count": 15003,
+      "count": 15054,
       "from": "2026-11-13T18:14:00.000Z",
-      "to": "2026-12-29T18:38:00.000Z",
-      "bytesEstimate": 276772
+      "to": "2026-12-30T07:00:00.000Z",
+      "bytesEstimate": 277727
     },
     "xray": {
       "file": "xray.json",
-      "count": 15168,
+      "count": 15218,
       "from": "2026-11-13T18:14:00.000Z",
-      "to": "2026-12-29T18:39:00.000Z",
-      "bytesEstimate": 522463
+      "to": "2026-12-30T07:03:00.000Z",
+      "bytesEstimate": 523839
     },
     "proton": {
       "file": "proton.json",
-      "count": 5953,
+      "count": 6002,
       "from": "2026-11-13T18:10:00.000Z",
-      "to": "2026-12-29T18:35:00.000Z",
-      "bytesEstimate": 193884
+      "to": "2026-12-30T06:55:00.000Z",
+      "bytesEstimate": 195475
     },
     "electron": {
       "file": "electron.json",
-      "count": 5954,
+      "count": 6003,
       "from": "2026-11-13T18:10:00.000Z",
-      "to": "2026-12-29T18:35:00.000Z",
-      "bytesEstimate": 183768
+      "to": "2026-12-30T06:55:00.000Z",
+      "bytesEstimate": 185300
     }
   }
 }
