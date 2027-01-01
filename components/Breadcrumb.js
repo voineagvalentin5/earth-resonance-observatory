@@ -27,14 +27,6 @@ export default function Breadcrumb() {
               </span>
             </a>
           </li>
-          <li className="bc__item bc__item--academy">
-            <a href="https://codex-hive.com/research/" aria-label="Codex Hive Research">
-              <span className="bc__t">Codex Hive Research</span>
-              <span className="bc__dots" aria-hidden="true">
-                …
-              </span>
-            </a>
-          </li>
           <li className="bc__item bc__item--module">
             <a href="https://ero.codex-hive.com/" aria-current="page">
               Earth Resonance Observatory
